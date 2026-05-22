@@ -35,7 +35,15 @@ export function Header() {
           </p>
         </Reveal>
 
-        <Reveal className="shrink-0" delay={120}>
+        <Reveal className="flex shrink-0 items-center gap-4" delay={120}>
+          <nav className="hidden items-center gap-6 sm:flex">
+            <a
+              href="/pricing"
+              className="text-sm font-medium text-[#525252] transition-colors hover:text-[#e91e63]"
+            >
+              Pricing
+            </a>
+          </nav>
           <div className="overflow-hidden rounded-full">
             {mounted ? (
               <ConnectButton label="Connect Wallet" />
