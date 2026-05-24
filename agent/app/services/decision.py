@@ -167,6 +167,28 @@ def generate_lock_options(
                 }
             )
 
+    profile = intent_dict.get("profile", "")
+    for opt in options:
+        base_score = opt["score"]
+        opt_id = opt["id"]
+        is_btc = "_btc" in opt_id
+        is_mezo = "_mezo" in opt_id
+        bonus = 0.0
+
+        if profile == "btc_heavy":
+            bonus = 0.20 if is_btc else 0.0
+        elif profile == "mezo_heavy":
+            bonus = 0.20 if is_mezo else 0.0
+        elif profile in ("balanced", "yield_farmer", "just_diversify"):
+            bonus = 0.05 if (is_btc or is_mezo) else 0.0
+        elif profile == "defensive_lock":
+            bonus = 0.05 if is_btc else 0.0
+
+        opt["score"] = base_score + bonus
+        print(
+            f"opt {opt['id']} base_score={base_score} bonus={bonus} final={opt['score']}"
+        )
+
     return options
 
 
