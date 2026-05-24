@@ -51,13 +51,16 @@ def _vemezo_contract(w3: Web3):
 
 
 def _get_latest_token_id_mezo(w3: Web3, contract, owner: str) -> Optional[int]:
+    """Fallback: enumerate owner's positions and return the latest."""
     try:
-        bal = contract.functions.balanceOf(owner).call()
-        if bal == 0:
+        balance = contract.functions.balanceOf(owner).call()
+        if balance == 0:
             return None
-        tid = int(contract.functions.ownerToNFTokenIdList(owner, bal - 1).call())
+        # Use ownerToNFTokenIdList (canonical veNFT pattern), not tokenOfOwnerByIndex (reverts)
+        tid = int(contract.functions.ownerToNFTokenIdList(owner, balance - 1).call())
         return tid if tid != 0 else None
-    except Exception:
+    except Exception as e:
+        print(f"_get_latest_token_id_mezo failed: {e}")
         return None
 
 
@@ -123,8 +126,13 @@ def lock_mezo(amount_mezo: float, duration_days: int) -> dict:
         deposits = contract.events.Deposit().process_receipt(receipt)
         if deposits:
             token_id = deposits[0]["args"]["tokenId"]
-    except Exception:
+    except Exception as e:
+        print(f"lock_mezo Deposit event parsing failed: {e}")
+
+    # Fallback: if event parsing returned nothing, enumerate owner's positions
+    if token_id is None:
         token_id = _get_latest_token_id_mezo(w3, contract, account.address)
+        print(f"lock_mezo: using fallback token_id lookup = {token_id}")
 
     return {
         "tx_hash": tx_hash.hex(),
