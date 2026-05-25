@@ -10,7 +10,7 @@ pragma solidity ^0.8.20;
 
 interface IMockVeMEZO {
     function ownerOf(uint256) external view returns (address);
-    function allowedManager(address) external view returns (address);
+    function allowedManager() external view returns (address);
 }
 
 contract MockGauge {
@@ -31,7 +31,7 @@ contract MockGauge {
     function vote(uint256 tokenId, uint256 weight) external {
         IMockVeMEZO ve = IMockVeMEZO(veMEZO);
         address owner = ve.ownerOf(tokenId);
-        address manager = ve.allowedManager(owner);
+        address manager = ve.allowedManager();
         require(msg.sender == owner || msg.sender == manager, "MockGauge: not authorized");
         require(weight > 0, "MockGauge: zero weight");
 
