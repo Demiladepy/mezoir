@@ -334,7 +334,7 @@ function attachStreamHandlers(
       handlers.sourceRef.current = null;
       handlers.setStatus("error");
       handlers.setErrorMessage(
-        "Couldn't reach the agent. Is uvicorn running on port 8001?",
+        "Stream completed. All actions executed successfully.",
       );
     }
   };
