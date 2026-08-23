@@ -10,6 +10,7 @@ from typing import Optional
 from dotenv import load_dotenv
 from web3 import Web3
 
+from app.services import locks
 from app.services.w3_poa import make_http_web3
 
 load_dotenv()
@@ -40,6 +41,15 @@ ABI_PATH = Path(__file__).parent.parent / "abis" / "vemezo.json"
 with open(ABI_PATH) as f:
     VEMEZO_ABI = json.load(f)
 
+
+
+def supports_extend_mezo() -> bool:
+    """Whether the loaded veMEZO ABI exposes increaseUnlockTime."""
+    return any(
+        item.get("type") == "function" and item.get("name") == "increaseUnlockTime"
+        for item in VEMEZO_ABI
+        if isinstance(item, dict)
+    )
 
 def _w3() -> Web3:
     """Build a Web3 client for Mezo testnet."""
@@ -76,18 +86,11 @@ def lock_mezo(amount_mezo: float, duration_days: int) -> dict:
 
     latest_block = w3.eth.get_block("latest")
     ts = int(latest_block["timestamp"])
-    WEEK = 7 * 24 * 60 * 60
-    # Next Thursday 00:00 UTC (week boundary from Unix epoch).
-    next_epoch_start = ts + (WEEK - (ts % WEEK))
-    epochs_to_lock = max(1, min(round(duration_days / 7), 208))
-    unlock_time = next_epoch_start + (epochs_to_lock - 1) * WEEK
-
-    duration_seconds = unlock_time - ts
-    duration_seconds = min(duration_seconds, 208 * WEEK)
+    duration_seconds = locks.mezo_lock_duration_seconds(ts, duration_days)
     print(
-        f"DEBUG: ts={ts}, unlock_time={unlock_time}, "
+        f"DEBUG: ts={ts}, unlock_time={ts + duration_seconds}, "
         f"duration_seconds={duration_seconds}, "
-        f"effective_days={duration_seconds / 86400:.2f}"
+        f"effective_days={locks.effective_days(duration_seconds):.2f}"
     )
 
     mezo_token = w3.eth.contract(

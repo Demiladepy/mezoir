@@ -12,6 +12,26 @@ class Option(TypedDict):
     score: float
 
 
+def _ordinal(n: int) -> str:
+    """1 -> 1st, 2 -> 2nd, 3 -> 3rd, 11 -> 11th, 21 -> 21st."""
+    if 10 <= (n % 100) <= 20:
+        suffix = "th"
+    else:
+        suffix = {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
+    return f"{n}{suffix}"
+
+
+def _an_ordinal(n: int) -> str:
+    """Ordinal with the correct indefinite article: 'a 5th', 'an 8th', 'an 11th'."""
+    ord_str = _ordinal(n)
+    article = (
+        "an"
+        if ord_str.startswith("8") or ord_str.startswith(("11", "18"))
+        else "a"
+    )
+    return f"{article} {ord_str}"
+
+
 def _remaining_days(chain_snapshot: dict, unlock_time: int | None) -> int | None:
     if unlock_time is None:
         return None
@@ -28,7 +48,14 @@ def generate_lock_options(
     chain_snapshot: dict,
     btc_days: int,
     mezo_days: int,
+    can_extend_btc: bool = True,
+    can_extend_mezo: bool = True,
 ) -> list[Option]:
+    """
+    `can_extend_*` reflect whether the loaded ABI actually exposes increaseUnlockTime.
+    Offering an extend the contract can't perform means the agent announces a decision
+    it then silently substitutes — the plan must only contain executable options.
+    """
     mezo_amount = mezo_amount or 0.001
     block_ts = chain_snapshot.get("block_timestamp")
     options: list[Option] = []
@@ -65,12 +92,15 @@ def generate_lock_options(
                     "rationale": "Create a new veBTC position aligned to your BTC profile.",
                 },
                 "pros": ["Diversifies expiry timing", f"Adds {btc_amount:.6f} BTC to position"],
-                "cons": [f"Adds a {btc_count + 1}th position", "Creates more positions to manage"],
+                "cons": [
+                    f"Adds {_an_ordinal(btc_count + 1)} position",
+                    "Creates more positions to manage",
+                ],
                 "score": max(min(lock_score, 1.0), 0.0),
             }
         )
 
-        if btc_count > 0 and isinstance(btc_newest_unlock, int):
+        if can_extend_btc and btc_count > 0 and isinstance(btc_newest_unlock, int):
             extend_score = 0.6
             days_left = _remaining_days(chain_snapshot, btc_newest_unlock)
             if isinstance(days_left, int) and days_left < 7:
@@ -127,12 +157,15 @@ def generate_lock_options(
                     "rationale": "Create a veMEZO lock to increase governance weight.",
                 },
                 "pros": ["Improves long-duration voting boost", f"Adds {mezo_amount:.6f} MEZO to position"],
-                "cons": [f"Adds a {mezo_count + 1}th MEZO position", "Creates more MEZO positions to manage"],
+                "cons": [
+                    f"Adds {_an_ordinal(mezo_count + 1)} MEZO position",
+                    "Creates more MEZO positions to manage",
+                ],
                 "score": max(min(lock_score, 1.0), 0.0),
             }
         )
 
-        if mezo_count > 0 and isinstance(mezo_newest_unlock, int):
+        if can_extend_mezo and mezo_count > 0 and isinstance(mezo_newest_unlock, int):
             extend_score = 0.6
             days_left = _remaining_days(chain_snapshot, mezo_newest_unlock)
             if isinstance(days_left, int) and days_left < 7:
@@ -184,7 +217,8 @@ def generate_lock_options(
         elif profile == "defensive_lock":
             bonus = 0.05 if is_btc else 0.0
 
-        opt["score"] = base_score + bonus
+        # Round to kill float artifacts (0.5499999999999999) that leak into the SSE payload.
+        opt["score"] = round(base_score + bonus, 4)
         print(
             f"opt {opt['id']} base_score={base_score} bonus={bonus} final={opt['score']}"
         )
@@ -218,7 +252,8 @@ def explain_decision_llm(
     system = (
         "You explain a DeFi agent's decision in 1-2 sentences. "
         "Reference the specific numbers (position count, days remaining, scores) "
-        "that drove the choice. Plain English, no markdown."
+        "that drove the choice. Plain English, no markdown. "
+        "Hard limit: 60 words. Always finish your final sentence."
     )
     user = (
         f"Intent: {intent_dict}\n"
@@ -228,7 +263,7 @@ def explain_decision_llm(
         "Explain why this option was selected."
     )
     try:
-        return llm.complete(system, user, max_tokens=120).strip()
+        return llm.complete(system, user, max_tokens=400).strip()
     except Exception:
         if alt:
             return (

@@ -1,11 +1,19 @@
 from app.services import vebtc
 
 
-def build_action_context(action: dict, intent_dict: dict) -> dict:
+def build_action_context(
+    action: dict,
+    intent_dict: dict,
+    chain_snapshot: dict | None = None,
+) -> dict:
     """
     Build the context dict passed to the LLM for rationale generation.
+
+    Pass `chain_snapshot` (the snapshot taken before the plan ran) so the rationale
+    quotes the same position counts the user saw in the UI. Re-reading here after a
+    tx confirms produces numbers that contradict the streamed chain_snapshot event.
     """
-    snap = vebtc.read_chain_snapshot()
+    snap = chain_snapshot if chain_snapshot is not None else vebtc.read_chain_snapshot()
 
     block_ts = snap.get("block_timestamp")
     btc_oldest_unlock = snap.get("operator_oldest_unlock_time")

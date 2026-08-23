@@ -1,6 +1,6 @@
 import os
 
-from app.services import llm
+from app.services import llm, vebtc, vemezo
 from app.services.decision import (
     explain_decision_llm,
     generate_lock_options,
@@ -92,6 +92,8 @@ def select_actions_with_decisions(
         chain_snapshot=chain_snapshot,
         btc_days=btc_days,
         mezo_days=mezo_days,
+        can_extend_btc=vebtc.supports_extend(),
+        can_extend_mezo=vemezo.supports_extend_mezo(),
     )
     chosen = pick_option(options)
     decision_rationale = explain_decision_llm(
@@ -153,13 +155,56 @@ def select_actions_with_decisions(
     }
 
 
+_PRIMARY_ACTION_TYPES = {
+    "lock_btc",
+    "lock_mezo",
+    "extend_unlock",
+    "extend_unlock_mezo",
+}
+
+
 def explain_plan(actions: list[dict], intent: Intent) -> str:
-    days = actions[0]["params"]["duration_days"] if actions else 0
-    return (
-        f"Based on your intent — {intent.profile.replace('_', ' ')} with {intent.priority} priority — "
-        f"the agent will lock your BTC for {days} days, then register itself as the allowed manager "
-        f"of the resulting position so it can vote, claim, and rebalance on your behalf."
+    """
+    Plain-English summary of the plan actually selected.
+
+    Must not assume the first action is a BTC lock — the decision engine can pick a
+    veMEZO lock or an extend on either asset, and extends carry no duration_days.
+    """
+    prefix = (
+        f"Based on your intent — {intent.profile.replace('_', ' ')} with "
+        f"{intent.priority} priority — "
     )
+    primary = next(
+        (a for a in actions if a.get("type") in _PRIMARY_ACTION_TYPES),
+        None,
+    )
+    if primary is None:
+        return prefix + "the agent found no position change worth making right now."
+
+    atype = primary.get("type")
+    params = primary.get("params", {}) or {}
+    asset = "MEZO" if atype in ("lock_mezo", "extend_unlock_mezo") else "BTC"
+
+    if atype in ("lock_btc", "lock_mezo"):
+        days = params.get("duration_days", 0)
+        step = f"the agent will lock your {asset} for {days} days"
+    else:
+        token_id = params.get("token_id")
+        step = (
+            f"the agent will extend the unlock time on your existing ve{asset} "
+            f"position #{token_id}"
+        )
+
+    tail = (
+        ", then register itself as the allowed manager of that position so it can "
+        "vote, claim, and rebalance on your behalf."
+    )
+    if any(a.get("type") == "vote_gauge" for a in actions):
+        tail = (
+            ", register itself as the allowed manager of that position, and cast a "
+            "gauge vote with it to direct emissions on your behalf."
+        )
+    return prefix + step + tail
 
 
 def generate_rationale_llm(action: dict, intent: Intent, context: dict) -> str:
@@ -172,7 +217,8 @@ Required style:
 - Be specific to THIS user's situation, not generic veNFT facts.
 - Use concrete language, not marketing speak. No "secures higher yield tiers" without saying which tier or why.
 - Mention the action's tx confirmation status indirectly if a tx_hash is in context.
-- Plain English, no markdown, no bullet points."""
+- Plain English, no markdown, no bullet points.
+- Hard limit: 100 words. Always finish your final sentence — never stop mid-thought."""
 
     ctx_intent = context.get("intent", {})
     ctx_action = context.get("action", {})
@@ -207,6 +253,6 @@ Action being taken:
 Write a 2-4 sentence rationale grounded in the actual chain state above. Reference the user's existing position count or total locked when it's relevant. If the user has zero positions, say so. Do NOT invent numbers.'''
 
     try:
-        return llm.complete(system, user, max_tokens=200).strip()
+        return llm.complete(system, user, max_tokens=600).strip()
     except Exception:
         return action.get("rationale", "")

@@ -20,15 +20,21 @@ def is_available() -> bool:
     return client() is not None
 
 
+DEFAULT_MODEL = "claude-sonnet-5"
+
+
 def complete(system: str, user: str, max_tokens: int = 500) -> str:
     c = client()
     if c is None:
         raise RuntimeError("ANTHROPIC_API_KEY not set")
-    model = os.environ.get("LLM_MODEL", "claude-sonnet-4-6")
+    model = os.environ.get("LLM_MODEL", DEFAULT_MODEL)
     response = c.messages.create(
         model=model,
         max_tokens=max_tokens,
         system=system,
         messages=[{"role": "user", "content": user}],
     )
-    return response.content[0].text
+    # content is a list of blocks (text / thinking / ...) — never assume index 0 is text.
+    return "".join(
+        block.text for block in response.content if getattr(block, "type", None) == "text"
+    )

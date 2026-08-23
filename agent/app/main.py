@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from langgraph.graph import END, StateGraph
 from pydantic import BaseModel, Field
 
-from app.services import gauge, goldsky, vebtc, vemezo
+from app.services import accounts, gauge, goldsky, transactions, vebtc, vemezo
 from app.services.context import build_action_context
 from app.services.intent import parse_intent_llm
 from app.services.strategy import (
@@ -25,13 +25,20 @@ load_dotenv()
 
 app = FastAPI(title="Mezoir Agent Service")
 
+_DEFAULT_CORS_ORIGINS = [
+    "http://localhost:3000",
+    "http://localhost:5173",
+    "https://mezoir.vercel.app",
+]
+
+# CORS_ORIGINS: comma-separated extra browser origins (e.g. Vercel preview URLs).
+_extra_origins = [
+    o.strip() for o in os.getenv("CORS_ORIGINS", "").split(",") if o.strip()
+]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:3000",
-        "http://localhost:5173",
-        "https://mezoir.vercel.app",
-    ],
+    allow_origins=_DEFAULT_CORS_ORIGINS + _extra_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -98,6 +105,9 @@ class SetAllowedManagerResponse(BaseModel):
 class ExecuteRequest(BaseModel):
     intent: str = Field(..., min_length=1)
     amount_btc: float = Field(..., gt=0)
+    # Connected wallet, when there is one. Reads are scoped to it; execution still
+    # signs with the operator key until user-side signing lands.
+    user_address: str | None = Field(default=None)
 
 
 def echo_node(state: EchoState) -> EchoState:
@@ -187,9 +197,15 @@ def lock_info_mezo_endpoint(token_id: int):
 
 
 @app.get("/agent/dashboard")
-async def get_dashboard():
+async def get_dashboard(address: str | None = None):
+    """
+    Live positions. Pass `address` (the connected wallet) to see that wallet's
+    positions; omit it to see the agent operator's.
+    """
+    if address is not None and accounts.normalize(address) is None:
+        raise HTTPException(status_code=400, detail=f"invalid address: {address}")
     try:
-        return await _build_dashboard()
+        return await _build_dashboard(address)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e)) from e
 
@@ -199,8 +215,8 @@ async def get_activity():
     return await asyncio.to_thread(goldsky.get_recent_activity, 5)
 
 
-async def _build_dashboard() -> dict:
-    operator = os.getenv("AGENT_OPERATOR_ADDRESS", "").strip()
+async def _build_dashboard(owner_address: str | None = None) -> dict:
+    operator = accounts.resolve_owner(owner_address) or ""
     if operator:
         try:
             dash = await asyncio.to_thread(goldsky.try_dashboard_from_subgraph, operator)
@@ -209,13 +225,14 @@ async def _build_dashboard() -> dict:
                 dash["gauge_total_votes_wei"] = str(gauge_state.get("total_votes", 0))
                 for v in dash["active_votes"]:
                     v["gauge_name"] = gauge_state.get("gauge_name")
+                dash["is_operator"] = accounts.is_operator(operator)
                 print("dashboard via goldsky")
                 return dash
         except Exception as e:
             print(f"dashboard goldsky failed: {e}")
 
     print("dashboard via rpc fallback")
-    snapshot = await asyncio.to_thread(vebtc.read_chain_snapshot)
+    snapshot = await asyncio.to_thread(vebtc.read_chain_snapshot, operator or None)
     gauge_state = await asyncio.to_thread(gauge.get_gauge_state)
 
     operator_votes: list[dict] = []
@@ -245,13 +262,58 @@ async def _build_dashboard() -> dict:
         "gauge_total_votes_wei": str(gauge_state.get("total_votes", 0)),
         "operator_address": snapshot.get("operator_address"),
         "block_number": snapshot.get("block_number"),
+        "is_operator": snapshot.get("is_operator", True),
+    }
+
+
+@app.post("/agent/plan")
+async def plan_endpoint(body: ExecuteRequest):
+    """
+    v0.2 user-owned path: decide what to do and return unsigned transactions for the
+    user's own wallet to sign. Touches no keys and sends nothing on-chain.
+
+    The resulting veNFTs are owned by the user; the agent is authorised as
+    allowedManager so it can vote and rebalance without custody.
+    """
+    if body.user_address is not None and accounts.normalize(body.user_address) is None:
+        raise HTTPException(
+            status_code=400, detail=f"invalid address: {body.user_address}"
+        )
+
+    parsed = await asyncio.to_thread(parse_intent_llm, body.intent)
+    snapshot = await asyncio.to_thread(vebtc.read_chain_snapshot, body.user_address)
+
+    block_timestamp = snapshot.get("block_timestamp")
+    if not isinstance(block_timestamp, int):
+        raise HTTPException(
+            status_code=503,
+            detail="could not read chain timestamp; cannot build lock durations",
+        )
+
+    decision_pack = await asyncio.to_thread(
+        select_actions_with_decisions, parsed, body.amount_btc, snapshot
+    )
+    actions = decision_pack["actions"]
+
+    try:
+        plan = transactions.build_plan(actions, block_timestamp)
+    except ValueError as e:
+        raise HTTPException(status_code=500, detail=str(e)) from e
+
+    return {
+        "intent_parsed": parsed.model_dump(),
+        "chain_snapshot": snapshot,
+        "decisions": decision_pack["decisions"],
+        "plan": plan,
+        "manager_address": accounts.operator_address(),
+        "explanation": explain_plan(actions, parsed),
     }
 
 
 @app.post("/agent/execute")
 def execute_endpoint(body: ExecuteRequest):
     parsed = parse_intent_llm(body.intent)
-    chain_snapshot = vebtc.read_chain_snapshot()
+    chain_snapshot = vebtc.read_chain_snapshot(body.user_address)
     decision_pack = select_actions_with_decisions(parsed, body.amount_btc, chain_snapshot)
     actions = decision_pack["actions"]
     decisions = decision_pack["decisions"]
@@ -331,7 +393,7 @@ def execute_endpoint(body: ExecuteRequest):
                 "details": details,
             }
             try:
-                ctx = build_action_context(action, parsed.model_dump())
+                ctx = build_action_context(action, parsed.model_dump(), chain_snapshot)
                 ctx["tx_hash"] = details.get("tx_hash")
                 ctx["execution"] = {"block_number": details.get("block_number")}
                 enriched = generate_rationale_llm(action, parsed, ctx)
@@ -348,7 +410,7 @@ def execute_endpoint(body: ExecuteRequest):
                 "rationale": rationale,
             }
             try:
-                ctx = build_action_context(action, parsed.model_dump())
+                ctx = build_action_context(action, parsed.model_dump(), chain_snapshot)
                 ctx["execution"] = {
                     "tx_hash": None,
                     "block_number": None,
@@ -375,8 +437,14 @@ def execute_endpoint(body: ExecuteRequest):
 
 
 @app.get("/agent/execute_stream")
-async def execute_stream_endpoint(intent: str, amount_btc: float):
-    req = ExecuteRequest(intent=intent, amount_btc=amount_btc)
+async def execute_stream_endpoint(
+    intent: str, amount_btc: float, user_address: str | None = None
+):
+    if user_address is not None and accounts.normalize(user_address) is None:
+        raise HTTPException(status_code=400, detail=f"invalid address: {user_address}")
+    req = ExecuteRequest(
+        intent=intent, amount_btc=amount_btc, user_address=user_address
+    )
 
     def _sse(payload: dict) -> str:
         return f"data: {json.dumps(payload)}\n\n"
@@ -425,7 +493,7 @@ async def execute_stream_endpoint(intent: str, amount_btc: float):
         )
         await asyncio.sleep(0)
 
-        snapshot = await asyncio.to_thread(vebtc.read_chain_snapshot)
+        snapshot = await asyncio.to_thread(vebtc.read_chain_snapshot, req.user_address)
         yield _sse({"type": "chain_snapshot", "snapshot": snapshot})
         await asyncio.sleep(0)
 
@@ -450,16 +518,17 @@ async def execute_stream_endpoint(intent: str, amount_btc: float):
         )
         await asyncio.sleep(0)
 
-        w3 = vebtc._w3()
-        latest_block = w3.eth.get_block("latest")
-        operator = os.getenv("AGENT_OPERATOR_ADDRESS", "")
+        w3 = await asyncio.to_thread(vebtc._w3)
+        latest_block = await asyncio.to_thread(w3.eth.get_block, "latest")
+        owner = snapshot.get("operator_address") or "not set"
+        owner_label = "operator" if snapshot.get("is_operator", True) else "wallet"
         yield _sse(
             {
                 "type": "log",
                 "timestamp": _ts(),
                 "message": (
                     f"Connected to Mezo testnet, block {latest_block['number']} "
-                    f"(operator {operator or 'not set'})"
+                    f"({owner_label} {owner})"
                 ),
             }
         )
@@ -488,21 +557,18 @@ async def execute_stream_endpoint(intent: str, amount_btc: float):
                 }
             )
             await asyncio.sleep(0)
-            if len(options) > 0:
+            # Log every option, not just the first two — the agent regularly picks
+            # option C or D, and a two-line log makes the choice look unexplained.
+            for idx, option in enumerate(options):
+                letter = chr(ord("A") + idx) if idx < 26 else str(idx + 1)
                 yield _sse(
                     {
                         "type": "log",
                         "timestamp": _ts(),
-                        "message": f"Option A: {options[0]['label']}",
-                    }
-                )
-                await asyncio.sleep(0)
-            if len(options) > 1:
-                yield _sse(
-                    {
-                        "type": "log",
-                        "timestamp": _ts(),
-                        "message": f"Option B: {options[1]['label']}",
+                        "message": (
+                            f"Option {letter}: {option['label']} "
+                            f"(score {option['score']:.2f})"
+                        ),
                     }
                 )
                 await asyncio.sleep(0)
@@ -685,7 +751,7 @@ async def execute_stream_endpoint(intent: str, amount_btc: float):
                 )
                 rationale_out = rationale
                 try:
-                    ctx = build_action_context(action, parsed.model_dump())
+                    ctx = build_action_context(action, parsed.model_dump(), snapshot)
                     ctx["tx_hash"] = tx_hash
                     ctx["execution"] = {"block_number": block_number}
                     enriched = generate_rationale_llm(action, parsed, ctx)
@@ -716,7 +782,7 @@ async def execute_stream_endpoint(intent: str, amount_btc: float):
                 await asyncio.sleep(0)
                 rationale_out = rationale
                 try:
-                    ctx = build_action_context(action, parsed.model_dump())
+                    ctx = build_action_context(action, parsed.model_dump(), snapshot)
                     ctx["execution"] = {"tx_hash": None, "block_number": None, "error": err}
                     enriched = generate_rationale_llm(action, parsed, ctx)
                     if enriched:
@@ -734,7 +800,16 @@ async def execute_stream_endpoint(intent: str, amount_btc: float):
                 )
                 await asyncio.sleep(0)
 
-        explanation = explain_plan(actions, parsed)
+        # Never let a summary failure swallow the terminal `done` event — the UI
+        # stays stuck on "streaming" if the stream ends without it.
+        try:
+            explanation = explain_plan(actions, parsed)
+        except Exception as e:
+            print(f"explain_plan failed: {e}")
+            explanation = (
+                f"Plan complete for your {parsed.profile.replace('_', ' ')} intent — "
+                f"{len(actions)} action(s) executed. See the action log above for details."
+            )
         yield _sse({"type": "explanation", "text": explanation})
         await asyncio.sleep(0)
         yield _sse({"type": "done"})

@@ -1,0 +1,216 @@
+"""
+Unsigned transaction construction for user-owned execution (v0.2).
+
+v0.1 signs everything with the operator key, so the user's veNFTs are owned by the
+agent. Here the agent stays a planner: it decides *what* should happen and hands back
+calldata that the user's own wallet signs, so the position is owned by the user from
+the moment it is created.
+
+The agent then becomes the position's `allowedManager` — delegated to vote and
+rebalance — without ever holding the user's funds.
+
+These payloads are EIP-1193 shaped: `to` / `data` / `value` / `chainId`, with no
+`from`, `nonce`, or gas. The wallet fills those in. Never put a private key or a
+signature anywhere near this module.
+"""
+
+from typing import Any, TypedDict
+
+from web3 import Web3
+
+from app.services import accounts, locks, vebtc, vemezo
+
+_ERC20_APPROVE_ABI = [
+    {
+        "inputs": [
+            {"internalType": "address", "name": "spender", "type": "address"},
+            {"internalType": "uint256", "name": "amount", "type": "uint256"},
+        ],
+        "name": "approve",
+        "outputs": [{"internalType": "bool", "name": "", "type": "bool"}],
+        "stateMutability": "nonpayable",
+        "type": "function",
+    }
+]
+
+
+class UnsignedTx(TypedDict):
+    to: str
+    data: str
+    value: str
+    chainId: int
+    label: str
+    description: str
+
+
+def _encode(address: str, abi: list, fn: str, args: list) -> tuple[str, str]:
+    contract = Web3().eth.contract(
+        address=Web3.to_checksum_address(address), abi=abi
+    )
+    return (
+        Web3.to_checksum_address(address),
+        contract.encode_abi(abi_element_identifier=fn, args=args),
+    )
+
+
+def _tx(to: str, data: str, label: str, description: str) -> UnsignedTx:
+    return UnsignedTx(
+        to=to,
+        data=data,
+        value="0x0",
+        chainId=vebtc.CHAIN_ID,
+        label=label,
+        description=description,
+    )
+
+
+def _approve(token: str, spender: str, amount_wei: int, symbol: str) -> UnsignedTx:
+    to, data = _encode(token, _ERC20_APPROVE_ABI, "approve", [
+        Web3.to_checksum_address(spender),
+        int(amount_wei),
+    ])
+    return _tx(
+        to,
+        data,
+        f"Approve {symbol}",
+        f"Allow the ve{symbol} contract to pull {amount_wei / 1e18:.6f} {symbol}.",
+    )
+
+
+def build_lock_btc(amount_btc: float, duration_days: int, block_timestamp: int) -> list[UnsignedTx]:
+    amount_wei = int(round(float(amount_btc) * 1e18))
+    duration = locks.btc_lock_duration_seconds(block_timestamp, duration_days)
+    to, data = _encode(
+        vebtc.VEBTC_PROXY, vebtc.VEBTC_ABI, "createLock", [amount_wei, duration]
+    )
+    return [
+        _approve(vebtc.BTC_TOKEN_ADDRESS, vebtc.VEBTC_PROXY, amount_wei, "BTC"),
+        _tx(
+            to,
+            data,
+            "Lock BTC",
+            f"Lock {amount_btc:.6f} BTC into veBTC for "
+            f"{locks.effective_days(duration):.0f} days. The veBTC NFT is minted to "
+            f"your wallet.",
+        ),
+    ]
+
+
+def build_lock_mezo(amount_mezo: float, duration_days: int, block_timestamp: int) -> list[UnsignedTx]:
+    amount_wei = int(round(float(amount_mezo) * 1e18))
+    duration = locks.mezo_lock_duration_seconds(block_timestamp, duration_days)
+    to, data = _encode(
+        vemezo.VEMEZO_PROXY, vemezo.VEMEZO_ABI, "createLock", [amount_wei, duration]
+    )
+    return [
+        _approve(vemezo.MEZO_TOKEN_ADDRESS, vemezo.VEMEZO_PROXY, amount_wei, "MEZO"),
+        _tx(
+            to,
+            data,
+            "Lock MEZO",
+            f"Lock {amount_mezo:.6f} MEZO into veMEZO for "
+            f"{locks.effective_days(duration):.0f} days. The veMEZO NFT is minted to "
+            f"your wallet.",
+        ),
+    ]
+
+
+def build_extend_unlock(token_id: int, new_unlock_time: int, is_mezo: bool) -> list[UnsignedTx]:
+    proxy = vemezo.VEMEZO_PROXY if is_mezo else vebtc.VEBTC_PROXY
+    abi = vemezo.VEMEZO_ABI if is_mezo else vebtc.VEBTC_ABI
+    symbol = "veMEZO" if is_mezo else "veBTC"
+    to, data = _encode(
+        proxy, abi, "increaseUnlockTime", [int(token_id), int(new_unlock_time)]
+    )
+    return [
+        _tx(
+            to,
+            data,
+            f"Extend {symbol} #{token_id}",
+            f"Push the unlock time on your {symbol} position #{token_id} further out.",
+        )
+    ]
+
+
+def build_set_allowed_manager(manager_address: str, is_mezo: bool) -> list[UnsignedTx]:
+    proxy = vemezo.VEMEZO_PROXY if is_mezo else vebtc.VEBTC_PROXY
+    abi = vemezo.VEMEZO_ABI if is_mezo else vebtc.VEBTC_ABI
+    symbol = "veMEZO" if is_mezo else "veBTC"
+    manager = Web3.to_checksum_address(manager_address)
+    to, data = _encode(proxy, abi, "setAllowedManager", [manager])
+    return [
+        _tx(
+            to,
+            data,
+            f"Delegate {symbol} to agent",
+            f"Authorise {manager} to vote and rebalance your {symbol} positions. "
+            f"It can never withdraw or transfer them.",
+        )
+    ]
+
+
+# Actions the agent performs itself, as the delegated manager — not user-signed.
+AGENT_SIGNED_ACTIONS = frozenset({"vote_gauge"})
+
+
+def build_for_action(action: dict, block_timestamp: int) -> list[UnsignedTx]:
+    """
+    Translate one planner action into the transactions the user must sign.
+
+    Returns [] for actions the agent executes itself under its delegation, and raises
+    ValueError for an action type with no user-signed form — silently returning [] for
+    an unknown type would drop a step out of the plan without anyone noticing.
+    """
+    atype = action.get("type")
+    params: dict[str, Any] = action.get("params", {}) or {}
+
+    if atype in AGENT_SIGNED_ACTIONS:
+        return []
+
+    if atype == "lock_btc":
+        return build_lock_btc(
+            params["amount_btc"], params["duration_days"], block_timestamp
+        )
+    if atype == "lock_mezo":
+        return build_lock_mezo(
+            params["amount_mezo"], params["duration_days"], block_timestamp
+        )
+    if atype == "extend_unlock":
+        return build_extend_unlock(
+            params["token_id"], params["new_unlock_time"], is_mezo=False
+        )
+    if atype == "extend_unlock_mezo":
+        return build_extend_unlock(
+            params["token_id"], params["new_unlock_time"], is_mezo=True
+        )
+    if atype == "set_allowed_manager":
+        return build_set_allowed_manager(
+            params.get("manager_address") or accounts.operator_address(), is_mezo=False
+        )
+    if atype == "set_allowed_manager_mezo":
+        return build_set_allowed_manager(
+            params.get("manager_address") or accounts.operator_address(), is_mezo=True
+        )
+
+    raise ValueError(f"no user-signed transaction form for action type: {atype!r}")
+
+
+def build_plan(actions: list[dict], block_timestamp: int) -> list[dict]:
+    """
+    Full signing plan for a set of planner actions, in order.
+
+    Each entry pairs the originating action with its transactions so the UI can show
+    the rationale next to the wallet prompt.
+    """
+    plan: list[dict] = []
+    for action in actions:
+        txs = build_for_action(action, block_timestamp)
+        plan.append(
+            {
+                "action": action.get("type"),
+                "rationale": action.get("rationale", ""),
+                "signer": "agent" if action.get("type") in AGENT_SIGNED_ACTIONS else "user",
+                "transactions": txs,
+            }
+        )
+    return plan

@@ -13,7 +13,7 @@ from typing import Optional, TypedDict
 from dotenv import load_dotenv
 from web3 import Web3
 
-from app.services import vemezo
+from app.services import accounts, locks, vemezo
 from app.services.w3_poa import make_http_web3
 
 load_dotenv()
@@ -37,6 +37,15 @@ class LockResult(TypedDict):
     block_number: int
 
 
+
+def supports_extend() -> bool:
+    """Whether the loaded veBTC ABI exposes increaseUnlockTime."""
+    return any(
+        item.get("type") == "function" and item.get("name") == "increaseUnlockTime"
+        for item in VEBTC_ABI
+        if isinstance(item, dict)
+    )
+
 def _w3() -> Web3:
     """Build a Web3 client for Mezo testnet."""
     return make_http_web3(RPC_URL)
@@ -59,17 +68,11 @@ def lock_btc(amount_btc: float, duration_days: int) -> LockResult:
 
     latest_block = w3.eth.get_block("latest")
     ts = int(latest_block["timestamp"])
-    week = 7 * 24 * 60 * 60
-    raw_unlock = ts + int(duration_days) * 24 * 60 * 60
-    # Keep unlock aligned to veBTC's week-based schedule.
-    unlock_time = (raw_unlock // week) * week + week
-
-    # Clamp to veBTC's hard max of 4 weeks (28 days).
-    duration_seconds = min(unlock_time - ts, 4 * week)
+    duration_seconds = locks.btc_lock_duration_seconds(ts, duration_days)
     print(
-        f"DEBUG: ts={ts}, unlock_time={unlock_time}, "
+        f"DEBUG: ts={ts}, unlock_time={ts + duration_seconds}, "
         f"duration_seconds={duration_seconds}, "
-        f"effective_days={duration_seconds / 86400:.2f}"
+        f"effective_days={locks.effective_days(duration_seconds):.2f}"
     )
 
     # Approve veBTC to pull BTC via ERC20 transferFrom.
@@ -350,9 +353,16 @@ def list_operator_positions(operator_address: str | None = None) -> list[dict]:
         return []
 
 
-def read_chain_snapshot() -> dict:
+def read_chain_snapshot(owner_address: str | None = None) -> dict:
     """
     Single read of relevant chain state for context-passing.
+
+    `owner_address` is the position owner to read. Defaults to the agent operator
+    wallet (the v0.1 behaviour) when omitted or invalid.
+
+    The `operator_*` snapshot keys are historical names kept for wire compatibility
+    with the SSE `chain_snapshot` event and the frontend; they hold whichever owner
+    was actually read. `is_operator` says which one that was.
     """
     snapshot = {
         "block_number": None,
@@ -368,14 +378,12 @@ def read_chain_snapshot() -> dict:
         "mezo_oldest_unlock_time": None,
         "mezo_newest_unlock_time": None,
         "mezo_newest_token_id": None,
+        "is_operator": True,
     }
 
-    operator_address = os.environ.get("AGENT_OPERATOR_ADDRESS", "")
-    try:
-        if operator_address:
-            snapshot["operator_address"] = Web3.to_checksum_address(operator_address)
-    except Exception:
-        snapshot["operator_address"] = operator_address or None
+    operator_address = accounts.resolve_owner(owner_address) or ""
+    snapshot["operator_address"] = operator_address or None
+    snapshot["is_operator"] = accounts.is_operator(operator_address)
 
     try:
         w3 = _w3()
