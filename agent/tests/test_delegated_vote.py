@@ -1,0 +1,123 @@
+"""
+/agent/execute_delegated — the agent voting under its delegation.
+
+This is the only v0.2 path that signs with the operator key, so the guard that matters
+is ownership: the agent must refuse to spend its gas voting with a position the caller
+does not own. Chain access is stubbed throughout; this runs offline.
+"""
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.main import app
+from app.services import gauge, strategy, vemezo
+from conftest import USER
+
+OTHER = "0x00000000000000000000000000000000000000ff"
+
+VOTE_RECEIPT = {"tx_hash": "0xabc123", "block_number": 13274545}
+
+
+@pytest.fixture
+def client():
+    return TestClient(app)
+
+
+@pytest.fixture
+def votes(monkeypatch):
+    """Record vote calls instead of broadcasting them."""
+    calls: list[tuple[int, int]] = []
+
+    def fake_vote(token_id, weight):
+        calls.append((int(token_id), int(weight)))
+        return dict(VOTE_RECEIPT)
+
+    monkeypatch.setattr(gauge, "cast_vote", fake_vote)
+    monkeypatch.setattr(
+        gauge, "get_gauge_state", lambda: {"gauge_name": "MUSD/BTC LP", "total_votes": 0}
+    )
+    return calls
+
+
+def test_votes_with_newest_position_when_token_omitted(client, votes, monkeypatch):
+    monkeypatch.setattr(
+        vemezo,
+        "list_operator_positions_mezo",
+        lambda addr=None: [{"token_id": 7}, {"token_id": 9}],
+    )
+    monkeypatch.setattr(vemezo, "owner_of_mezo", lambda tid: USER)
+
+    res = client.post("/agent/execute_delegated", json={"user_address": USER})
+
+    assert res.status_code == 200
+    body = res.json()
+    assert body["token_id"] == 9
+    assert body["tx_hash"] == "0xabc123"
+    assert body["gauge_name"] == "MUSD/BTC LP"
+    assert votes == [(9, strategy.DEFAULT_VOTE_WEIGHT_WEI)]
+
+
+def test_refuses_to_vote_with_a_position_the_caller_does_not_own(
+    client, votes, monkeypatch
+):
+    monkeypatch.setattr(vemezo, "owner_of_mezo", lambda tid: OTHER)
+
+    res = client.post(
+        "/agent/execute_delegated", json={"user_address": USER, "token_id": 9}
+    )
+
+    assert res.status_code == 403
+    assert votes == [], "must not spend operator gas on someone else's position"
+
+
+def test_404_when_the_user_has_no_position(client, votes, monkeypatch):
+    monkeypatch.setattr(vemezo, "list_operator_positions_mezo", lambda addr=None: [])
+
+    res = client.post("/agent/execute_delegated", json={"user_address": USER})
+
+    assert res.status_code == 404
+    assert votes == []
+
+
+def test_rejects_a_malformed_address(client, votes):
+    res = client.post("/agent/execute_delegated", json={"user_address": "not-an-address"})
+
+    assert res.status_code == 400
+    assert votes == []
+
+
+def test_unreadable_owner_does_not_vote(client, votes, monkeypatch):
+    monkeypatch.setattr(vemezo, "owner_of_mezo", lambda tid: None)
+
+    res = client.post(
+        "/agent/execute_delegated", json={"user_address": USER, "token_id": 9}
+    )
+
+    assert res.status_code == 502
+    assert votes == []
+
+
+def test_explicit_weight_is_used(client, votes, monkeypatch):
+    monkeypatch.setattr(vemezo, "owner_of_mezo", lambda tid: USER)
+
+    res = client.post(
+        "/agent/execute_delegated",
+        json={"user_address": USER, "token_id": 4, "weight_wei": 5},
+    )
+
+    assert res.status_code == 200
+    assert res.json()["weight_wei"] == "5"
+    assert votes == [(4, 5)]
+
+
+def test_ownership_check_is_case_insensitive(client, votes, monkeypatch):
+    """A wallet sending a lowercase address still owns its position."""
+    monkeypatch.setattr(vemezo, "owner_of_mezo", lambda tid: USER)
+
+    res = client.post(
+        "/agent/execute_delegated",
+        json={"user_address": USER.lower(), "token_id": 9},
+    )
+
+    assert res.status_code == 200
+    assert votes == [(9, strategy.DEFAULT_VOTE_WEIGHT_WEI)]

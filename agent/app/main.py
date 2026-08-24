@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from langgraph.graph import END, StateGraph
 from pydantic import BaseModel, Field
 
-from app.services import accounts, gauge, goldsky, transactions, vebtc, vemezo
+from app.services import accounts, gauge, goldsky, strategy, transactions, vebtc, vemezo
 from app.services.context import build_action_context
 from app.services.intent import parse_intent_llm
 from app.services.strategy import (
@@ -62,6 +62,14 @@ def _explorer_tx_url(tx_hash: str) -> str:
 class EchoState(TypedDict):
     text: str
     response: str
+
+
+class DelegatedVoteRequest(BaseModel):
+    user_address: str = Field(..., min_length=1)
+    token_id: int | None = Field(
+        None, description="veMEZO token to vote with; defaults to the newest one"
+    )
+    weight_wei: int | None = Field(None, gt=0)
 
 
 class LockBtcRequest(BaseModel):
@@ -307,6 +315,64 @@ async def plan_endpoint(body: ExecuteRequest):
         "plan": plan,
         "manager_address": accounts.operator_address(),
         "explanation": explain_plan(actions, parsed),
+    }
+
+
+@app.post("/agent/execute_delegated")
+async def execute_delegated_endpoint(body: DelegatedVoteRequest):
+    """
+    Cast the gauge vote the plan promised, on a position the user owns.
+
+    This is the other half of the v0.2 flow: the user signs the lock and the
+    setAllowedManager delegation, then the agent votes with its own key as the
+    delegated manager. The position never leaves the user's wallet — the agent
+    cannot withdraw or transfer it.
+    """
+    user_address = accounts.normalize(body.user_address)
+    if user_address is None:
+        raise HTTPException(
+            status_code=400, detail=f"invalid address: {body.user_address}"
+        )
+
+    token_id = body.token_id
+    if token_id is None:
+        positions = await asyncio.to_thread(
+            vemezo.list_operator_positions_mezo, user_address
+        )
+        if not positions:
+            raise HTTPException(
+                status_code=404,
+                detail=f"no veMEZO position found for {user_address}",
+            )
+        token_id = int(positions[-1]["token_id"])
+
+    # The chain enforces the manager rights, but check ownership here so a caller
+    # cannot spend the operator's gas voting with someone else's position.
+    owner = await asyncio.to_thread(vemezo.owner_of_mezo, token_id)
+    if owner is None:
+        raise HTTPException(
+            status_code=502, detail=f"could not read owner of veMEZO #{token_id}"
+        )
+    if owner != user_address:
+        raise HTTPException(
+            status_code=403,
+            detail=f"veMEZO #{token_id} is not owned by {user_address}",
+        )
+
+    weight = int(body.weight_wei or strategy.DEFAULT_VOTE_WEIGHT_WEI)
+    try:
+        details = await asyncio.to_thread(gauge.cast_vote, token_id, weight)
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"vote failed: {e}") from e
+
+    gauge_state = await asyncio.to_thread(gauge.get_gauge_state)
+    return {
+        "token_id": token_id,
+        "weight_wei": str(weight),
+        "gauge_name": gauge_state.get("gauge_name"),
+        "tx_hash": details["tx_hash"],
+        "block_number": details.get("block_number"),
+        "explorer_url": _explorer_tx_url(details["tx_hash"]),
     }
 
 

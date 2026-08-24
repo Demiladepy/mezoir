@@ -8,6 +8,10 @@ from app.services.decision import (
 )
 from app.services.intent import Intent
 
+# Voting weight the agent casts with a fresh veMEZO position. Shared with the delegated
+# executor so the weight the plan advertises is the weight actually cast.
+DEFAULT_VOTE_WEIGHT_WEI = int(0.001 * 1e18)
+
 PROFILE_PARAMS = {
     "btc_heavy": {
         "btc_days": 28,
@@ -137,7 +141,7 @@ def select_actions_with_decisions(
                 "type": "vote_gauge",
                 "params": {
                     "token_id": "__POST_LOCK_MEZO__",
-                    "weight": int(0.001 * 1e18),
+                    "weight": DEFAULT_VOTE_WEIGHT_WEI,
                 },
                 "rationale": "Casting governance votes with the new veMEZO position to direct emissions and earn boosted rewards",
             }

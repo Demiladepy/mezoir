@@ -210,6 +210,22 @@ def get_lock_info_mezo(token_id: int) -> dict:
     }
 
 
+def owner_of_mezo(token_id: int) -> str | None:
+    """
+    Current owner of a veMEZO position, or None if the read fails or the token
+    does not exist. Used to check a caller actually owns what it asks us to vote with.
+    """
+    try:
+        w3 = _w3()
+        contract = _vemezo_contract(w3)
+        return Web3.to_checksum_address(
+            contract.functions.ownerOf(int(token_id)).call()
+        )
+    except Exception as e:
+        print(f"owner_of_mezo({token_id}) failed: {e}")
+        return None
+
+
 def list_operator_positions_mezo(operator_address: str | None = None) -> list[dict]:
     try:
         addr_in = operator_address or os.environ.get("AGENT_OPERATOR_ADDRESS", "")

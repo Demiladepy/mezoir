@@ -3,8 +3,10 @@ import { useAccount, useConfig, useSendTransaction, useSwitchChain } from "wagmi
 import { waitForTransactionReceipt } from "wagmi/actions";
 
 import {
+  executeDelegated,
   fetchPlan,
   signableTransactions,
+  type DelegatedVoteResult,
   type PlanResponse,
   type UnsignedTx,
 } from "@/lib/agent-plan";
@@ -63,10 +65,12 @@ export function AgentPlan({
 
   const [plan, setPlan] = useState<PlanResponse | null>(null);
   const [txs, setTxs] = useState<TxState[]>([]);
-  const [phase, setPhase] = useState<"idle" | "planning" | "review" | "signing" | "done">(
-    "idle",
-  );
+  const [phase, setPhase] = useState<
+    "idle" | "planning" | "review" | "signing" | "delegating" | "done"
+  >("idle");
   const [error, setError] = useState<string | null>(null);
+  const [vote, setVote] = useState<DelegatedVoteResult | null>(null);
+  const [voteError, setVoteError] = useState<string | null>(null);
 
   const wrongChain = isConnected && chain?.id !== MEZO_TESTNET_ID;
 
@@ -79,6 +83,8 @@ export function AgentPlan({
     try {
       const result = await fetchPlan({ intent, amountBtc, userAddress: address });
       setPlan(result);
+      setVote(null);
+      setVoteError(null);
       setTxs(
         signableTransactions(result.plan).map(({ tx, step }) => ({
           tx,
@@ -133,8 +139,22 @@ export function AgentPlan({
         return;
       }
     }
+
+    // Delegation is on-chain now, so the agent can vote with the new position.
+    const hasAgentStep = plan?.plan.some((s) => s.signer === "agent") ?? false;
+    if (hasAgentStep && address) {
+      setPhase("delegating");
+      try {
+        setVote(await executeDelegated({ userAddress: address }));
+      } catch (e) {
+        // The user's locks are already in place; only the vote failed. Say so
+        // without marking the whole run as failed.
+        setVoteError(e instanceof Error ? e.message : "delegated vote failed");
+      }
+    }
+
     setPhase("done");
-  }, [txs, sendTransactionAsync, config, update]);
+  }, [txs, sendTransactionAsync, config, update, plan, address]);
 
   const agentSteps = useMemo(
     () => plan?.plan.filter((s) => s.signer === "agent") ?? [],
@@ -242,12 +262,16 @@ export function AgentPlan({
           {phase !== "done" && (
             <button
               onClick={handleSign}
-              disabled={phase === "signing" || txs.length === 0}
+              disabled={
+                phase === "signing" || phase === "delegating" || txs.length === 0
+              }
               className="mt-5 w-full rounded-2xl bg-[#e91e63] px-5 py-3 text-sm font-medium text-white disabled:opacity-50"
             >
               {phase === "signing"
                 ? "Signing…"
-                : `Sign ${txs.length} transaction${txs.length === 1 ? "" : "s"}`}
+                : phase === "delegating"
+                  ? "Agent is voting…"
+                  : `Sign ${txs.length} transaction${txs.length === 1 ? "" : "s"}`}
             </button>
           )}
 
@@ -266,6 +290,27 @@ export function AgentPlan({
               ) : (
                 "."
               )}
+              {vote && (
+                <div className="mt-2">
+                  Agent voted with veMEZO #{vote.token_id}
+                  {vote.gauge_name ? ` on ${vote.gauge_name}` : ""} —{" "}
+                  <a
+                    href={vote.explorer_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="font-mono text-xs underline"
+                  >
+                    {vote.tx_hash.slice(0, 10)}…{vote.tx_hash.slice(-8)}
+                  </a>
+                </div>
+              )}
+            </div>
+          )}
+
+          {phase === "done" && voteError && (
+            <div className="mt-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+              Your positions are locked and delegated, but the agent could not cast
+              the vote: {voteError}
             </div>
           )}
         </>

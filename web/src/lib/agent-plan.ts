@@ -81,6 +81,44 @@ export async function fetchPlan(params: {
   return (await res.json()) as PlanResponse;
 }
 
+export interface DelegatedVoteResult {
+  token_id: number;
+  weight_wei: string;
+  gauge_name: string | null;
+  tx_hash: string;
+  block_number: number | null;
+  explorer_url: string;
+}
+
+/**
+ * Ask the agent to cast the gauge vote under its delegation, now that the user has
+ * signed the lock and the setAllowedManager authorisation.
+ */
+export async function executeDelegated(params: {
+  userAddress: string;
+  signal?: AbortSignal;
+}): Promise<DelegatedVoteResult> {
+  const res = await fetch(`${AGENT_URL}/agent/execute_delegated`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ user_address: params.userAddress }),
+    signal: params.signal,
+  });
+
+  if (!res.ok) {
+    let detail = `delegated vote failed (${res.status})`;
+    try {
+      const body = await res.json();
+      if (body?.detail) detail = String(body.detail);
+    } catch {
+      // Non-JSON error body; keep the status-code message.
+    }
+    throw new Error(detail);
+  }
+
+  return (await res.json()) as DelegatedVoteResult;
+}
+
 /**
  * Flatten the plan into the ordered list of transactions the user must sign.
  * Agent-signed steps carry no transactions and are skipped here.
