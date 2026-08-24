@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useAccount } from "wagmi";
 import { AGENT_URL } from "@/lib/agent-url";
 
 const EXPLORER = "https://explorer.test.mezo.org";
@@ -13,6 +14,8 @@ interface DashboardData {
   operator_address: string;
   block_number: number;
   data_source?: "goldsky" | "rpc";
+  /** False when the snapshot is a connected user's wallet rather than the agent's. */
+  is_operator?: boolean;
 }
 
 interface ActivityLock {
@@ -305,7 +308,9 @@ function PositionsPanel({
           <p className="font-mono text-2xl font-semibold tracking-tight text-black lg:text-3xl">
             {data.operator_address?.slice(0, 6)}…{data.operator_address?.slice(-4)}
           </p>
-          <p className="mt-1 text-sm text-[#525252]">Agent wallet</p>
+          <p className="mt-1 text-sm text-[#525252]">
+            {data.is_operator === false ? "Your wallet" : "Agent wallet"}
+          </p>
         </div>
       </div>
 
@@ -347,24 +352,38 @@ function PositionsPanel({
 export function Dashboard() {
   const [data, setData] = useState<DashboardData | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const { address } = useAccount();
 
   useEffect(() => {
+    // Scope to the connected wallet so a user who signed their own lock sees their
+    // own position. With no wallet connected this falls back to the agent's.
+    const url = address
+      ? `${AGENT_URL}/agent/dashboard?address=${address}`
+      : `${AGENT_URL}/agent/dashboard`;
+
+    let cancelled = false;
     const fetchData = async () => {
       try {
-        const res = await fetch(`${AGENT_URL}/agent/dashboard`);
+        const res = await fetch(url);
         if (!res.ok) throw new Error(`${res.status}`);
         const json = (await res.json()) as DashboardData;
+        if (cancelled) return;
         setData(json);
         setError(null);
       } catch {
-        setError("Couldn't reach agent");
+        if (!cancelled) setError("Couldn't reach agent");
       }
     };
 
     fetchData();
     const interval = setInterval(fetchData, 15000);
-    return () => clearInterval(interval);
-  }, []);
+    return () => {
+      // Without this, a response for the previous address can land after the switch
+      // and overwrite the new wallet's positions.
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, [address]);
 
   return (
     <>
