@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useState } from "react";
+import { parseAbiItem, parseEventLogs } from "viem";
 import { useAccount, useConfig, useSendTransaction, useSwitchChain } from "wagmi";
 import { waitForTransactionReceipt } from "wagmi/actions";
 
@@ -12,6 +13,31 @@ import {
 } from "@/lib/agent-plan";
 
 const MEZO_TESTNET_ID = 31611;
+
+/**
+ * Emitted by veBTC/veMEZO on createLock. Reading tokenId straight out of the lock
+ * receipt is what lets the agent vote with the position this run created, rather than
+ * with whatever the caller's newest position happens to be by the time it asks.
+ */
+const DEPOSIT_EVENT = parseAbiItem(
+  "event Deposit(address indexed provider, uint256 indexed tokenId, uint256 value, uint256 locktime, uint8 depositType, uint256 ts)",
+);
+
+function tokenIdFromReceipt(logs: readonly unknown[]): number | undefined {
+  try {
+    const parsed = parseEventLogs({
+      abi: [DEPOSIT_EVENT],
+      // viem types this as its own Log shape; the receipt's logs satisfy it at runtime.
+      logs: logs as Parameters<typeof parseEventLogs>[0]["logs"],
+    });
+    const id = parsed[0]?.args?.tokenId;
+    return id == null ? undefined : Number(id);
+  } catch {
+    // A missing or unparseable Deposit log is not fatal: the agent falls back to
+    // resolving the newest position itself.
+    return undefined;
+  }
+}
 
 type TxStatus = "pending" | "signing" | "confirming" | "done" | "failed" | "skipped";
 
@@ -108,6 +134,8 @@ export function AgentPlan({
     setPhase("signing");
     setError(null);
 
+    let mezoTokenId: number | undefined;
+
     for (let i = 0; i < txs.length; i += 1) {
       const entry = txs[i];
       try {
@@ -122,6 +150,9 @@ export function AgentPlan({
         const receipt = await waitForTransactionReceipt(config, { hash });
         if (receipt.status === "reverted") {
           throw new Error("transaction reverted on-chain");
+        }
+        if (entry.action === "lock_mezo") {
+          mezoTokenId = tokenIdFromReceipt(receipt.logs);
         }
         update(i, { status: "done" });
       } catch (e) {
@@ -145,7 +176,9 @@ export function AgentPlan({
     if (hasAgentStep && address) {
       setPhase("delegating");
       try {
-        setVote(await executeDelegated({ userAddress: address }));
+        setVote(
+          await executeDelegated({ userAddress: address, tokenId: mezoTokenId }),
+        );
       } catch (e) {
         // The user's locks are already in place; only the vote failed. Say so
         // without marking the whole run as failed.

@@ -96,12 +96,21 @@ export interface DelegatedVoteResult {
  */
 export async function executeDelegated(params: {
   userAddress: string;
+  /**
+   * The veMEZO token the lock actually minted. Omitting it makes the agent fall back
+   * to the caller's newest position, which is only the same token when nothing else
+   * ran concurrently.
+   */
+  tokenId?: number;
   signal?: AbortSignal;
 }): Promise<DelegatedVoteResult> {
   const res = await fetch(`${AGENT_URL}/agent/execute_delegated`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ user_address: params.userAddress }),
+    body: JSON.stringify({
+      user_address: params.userAddress,
+      ...(params.tokenId != null ? { token_id: params.tokenId } : {}),
+    }),
     signal: params.signal,
   });
 

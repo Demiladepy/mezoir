@@ -9,6 +9,7 @@ does not own. Chain access is stubbed throughout; this runs offline.
 import pytest
 from fastapi.testclient import TestClient
 
+from app import main
 from app.main import app
 from app.services import gauge, strategy, vemezo
 from conftest import USER
@@ -20,7 +21,10 @@ VOTE_RECEIPT = {"tx_hash": "0xabc123", "block_number": 13274545}
 
 @pytest.fixture
 def client():
-    return TestClient(app)
+    # The cooldown map is module state; a leftover entry would fail unrelated tests.
+    main._last_delegated_vote.clear()
+    yield TestClient(app)
+    main._last_delegated_vote.clear()
 
 
 @pytest.fixture
@@ -108,6 +112,60 @@ def test_explicit_weight_is_used(client, votes, monkeypatch):
     assert res.status_code == 200
     assert res.json()["weight_wei"] == "5"
     assert votes == [(4, 5)]
+
+
+def test_second_vote_for_the_same_address_is_rate_limited(client, votes, monkeypatch):
+    monkeypatch.setattr(vemezo, "owner_of_mezo", lambda tid: USER)
+    body = {"user_address": USER, "token_id": 9}
+
+    assert client.post("/agent/execute_delegated", json=body).status_code == 200
+    second = client.post("/agent/execute_delegated", json=body)
+
+    assert second.status_code == 429
+    assert len(votes) == 1, "cooldown must stop a second vote from being broadcast"
+
+
+def test_rate_limit_is_per_address(client, votes, monkeypatch):
+    monkeypatch.setattr(vemezo, "owner_of_mezo", lambda tid: USER)
+    monkeypatch.setattr(main, "DELEGATED_VOTE_COOLDOWN_SECONDS", 3600)
+    client.post("/agent/execute_delegated", json={"user_address": USER, "token_id": 9})
+
+    # A different wallet is a different subject and must not inherit the cooldown.
+    monkeypatch.setattr(vemezo, "owner_of_mezo", lambda tid: OTHER)
+    res = client.post(
+        "/agent/execute_delegated", json={"user_address": OTHER, "token_id": 4}
+    )
+
+    assert res.status_code == 200
+    assert len(votes) == 2
+
+
+def test_a_failed_vote_still_holds_the_cooldown(client, votes, monkeypatch):
+    """
+    The cooldown is taken before broadcasting. A failure may mean the transaction went
+    out and the receipt wait died, so retrying freely could vote twice.
+    """
+    monkeypatch.setattr(vemezo, "owner_of_mezo", lambda tid: USER)
+
+    def boom(*_a, **_k):
+        raise RuntimeError("receipt timeout")
+
+    monkeypatch.setattr(gauge, "cast_vote", boom)
+    body = {"user_address": USER, "token_id": 9}
+
+    assert client.post("/agent/execute_delegated", json=body).status_code == 502
+    assert client.post("/agent/execute_delegated", json=body).status_code == 429
+
+
+def test_rejected_requests_do_not_consume_the_cooldown(client, votes, monkeypatch):
+    """A 403 never reaches the chain, so it must not lock the caller out."""
+    monkeypatch.setattr(vemezo, "owner_of_mezo", lambda tid: OTHER)
+    body = {"user_address": USER, "token_id": 9}
+    assert client.post("/agent/execute_delegated", json=body).status_code == 403
+
+    monkeypatch.setattr(vemezo, "owner_of_mezo", lambda tid: USER)
+    assert client.post("/agent/execute_delegated", json=body).status_code == 200
+    assert votes == [(9, strategy.DEFAULT_VOTE_WEIGHT_WEI)]
 
 
 def test_ownership_check_is_case_insensitive(client, votes, monkeypatch):

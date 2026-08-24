@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import time
 from datetime import datetime, timezone
 from typing import TypedDict
 
@@ -318,6 +319,16 @@ async def plan_endpoint(body: ExecuteRequest):
     }
 
 
+# Per-address cooldown for the one v0.2 endpoint that spends operator gas. In-process
+# only: it resets on restart and is not shared across replicas, so it throttles honest
+# repeat-clicking rather than a determined attacker. Real protection needs the vote to
+# be paid for by whoever asked for it.
+DELEGATED_VOTE_COOLDOWN_SECONDS = int(
+    os.getenv("DELEGATED_VOTE_COOLDOWN_SECONDS", "30")
+)
+_last_delegated_vote: dict[str, float] = {}
+
+
 @app.post("/agent/execute_delegated")
 async def execute_delegated_endpoint(body: DelegatedVoteRequest):
     """
@@ -358,6 +369,20 @@ async def execute_delegated_endpoint(body: DelegatedVoteRequest):
             status_code=403,
             detail=f"veMEZO #{token_id} is not owned by {user_address}",
         )
+
+    now = time.monotonic()
+    last = _last_delegated_vote.get(user_address)
+    if last is not None and now - last < DELEGATED_VOTE_COOLDOWN_SECONDS:
+        raise HTTPException(
+            status_code=429,
+            detail=(
+                f"a vote for {user_address} was just cast; retry in "
+                f"{DELEGATED_VOTE_COOLDOWN_SECONDS - int(now - last)}s"
+            ),
+        )
+    # Recorded before the send, so a slow or hanging broadcast cannot be retried into
+    # a second vote while the first is still in flight.
+    _last_delegated_vote[user_address] = now
 
     weight = int(body.weight_wei or strategy.DEFAULT_VOTE_WEIGHT_WEI)
     try:
