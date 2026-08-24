@@ -127,10 +127,12 @@ deployed demo.
   amount.
 - The gauge is still `MockGauge`; real Mezo gauge integration is unstarted, as is
   cross-chain onboarding. Both are v0.2 scope.
-- `/agent/execute_delegated` spends operator gas on request. Ownership is checked, but
-  nothing rate-limits it — fine for testnet, not for mainnet.
-- The delegated vote resolves the token by "newest veMEZO position", not by the token
-  the plan actually created. With one run at a time that is the same token; it would
-  not survive concurrent runs for one user.
+- `/agent/execute_delegated` spends operator gas on request. Ownership is checked and a
+  per-address cooldown throttles repeats, but the cooldown is in-process — it resets on
+  restart and isn't shared across replicas. The real fix is for the vote to be paid for
+  by whoever asked for it.
+- The delegated vote prefers the `tokenId` the frontend reads from the lock receipt's
+  `Deposit` log, and falls back to "newest veMEZO position" when that log can't be
+  parsed. The fallback is still wrong under concurrent runs for one wallet.
 - `contracts/tools/foundry/*.exe` and `foundry.zip` (~260 MB) are committed, plus
   `mezo_video.mp4` twice. This is most of the 202 MB `.git`.
