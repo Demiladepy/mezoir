@@ -1,0 +1,94 @@
+import { AGENT_URL } from "@/lib/agent-url";
+
+/** One transaction for the connected wallet to sign. Mirrors agent transactions.py. */
+export interface UnsignedTx {
+  to: `0x${string}`;
+  data: `0x${string}`;
+  value: `0x${string}`;
+  chainId: number;
+  label: string;
+  description: string;
+}
+
+export interface PlanStep {
+  action: string;
+  rationale: string;
+  /** "user" steps need a wallet signature; "agent" steps run under the delegation. */
+  signer: "user" | "agent";
+  transactions: UnsignedTx[];
+}
+
+export interface PlanDecisionOption {
+  id: string;
+  label: string;
+  pros: string[];
+  cons: string[];
+  score: number;
+}
+
+export interface PlanDecision {
+  step: string;
+  options: PlanDecisionOption[];
+  chosen: { id: string; label: string };
+  rationale: string;
+}
+
+export interface PlanResponse {
+  intent_parsed: { raw: string; profile: string; priority: string };
+  chain_snapshot: {
+    block_number: number | null;
+    operator_address: string | null;
+    operator_position_count: number | null;
+    operator_total_locked_btc: number | null;
+    mezo_position_count: number | null;
+    mezo_total_locked: number | null;
+    is_operator?: boolean;
+  };
+  decisions: PlanDecision[];
+  plan: PlanStep[];
+  manager_address: string | null;
+  explanation: string;
+}
+
+export async function fetchPlan(params: {
+  intent: string;
+  amountBtc: number;
+  userAddress: string;
+  signal?: AbortSignal;
+}): Promise<PlanResponse> {
+  const res = await fetch(`${AGENT_URL}/agent/plan`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      intent: params.intent,
+      amount_btc: params.amountBtc,
+      user_address: params.userAddress,
+    }),
+    signal: params.signal,
+  });
+
+  if (!res.ok) {
+    let detail = `plan failed (${res.status})`;
+    try {
+      const body = await res.json();
+      if (body?.detail) detail = String(body.detail);
+    } catch {
+      // Non-JSON error body; keep the status-code message.
+    }
+    throw new Error(detail);
+  }
+
+  return (await res.json()) as PlanResponse;
+}
+
+/**
+ * Flatten the plan into the ordered list of transactions the user must sign.
+ * Agent-signed steps carry no transactions and are skipped here.
+ */
+export function signableTransactions(
+  plan: PlanStep[],
+): Array<{ tx: UnsignedTx; step: PlanStep }> {
+  return plan.flatMap((step) =>
+    step.signer === "user" ? step.transactions.map((tx) => ({ tx, step })) : [],
+  );
+}

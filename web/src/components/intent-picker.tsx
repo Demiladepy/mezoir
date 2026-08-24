@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { AgentPlan } from "@/components/agent-plan";
 import { AGENT_URL } from "@/lib/agent-url";
 
 const PRESET_INTENTS = [
@@ -340,9 +341,17 @@ function attachStreamHandlers(
   };
 }
 
+/**
+ * "agent" is the v0.1 path: the operator wallet signs everything and the run streams
+ * over SSE. "self" is v0.2: the agent only plans, and the connected wallet signs, so
+ * the resulting positions belong to the user.
+ */
+type RunMode = "agent" | "self";
+
 export function IntentPicker() {
   const [intent, setIntent] = useState<string>(PRESET_INTENTS[0].value);
   const [amountBtc, setAmountBtc] = useState(0.001);
+  const [mode, setMode] = useState<RunMode>("agent");
   const [status, setStatus] = useState<"idle" | "streaming" | "done" | "error">(
     "idle",
   );
@@ -489,24 +498,66 @@ export function IntentPicker() {
             />
           </div>
         </div>
-        <button
-          type="button"
-          onClick={handleSubmit}
-          disabled={status === "streaming"}
-          className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-full bg-black px-8 py-3 text-sm font-medium text-white transition-all duration-200 hover:scale-[1.02] hover:bg-[#171717] hover:ring-2 hover:ring-[#e91e63]/30 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
-        >
-          {status === "streaming" ? (
-            <>
-              <Spinner className="h-5 w-5 animate-spin" />
-              <span>Running…</span>
-            </>
-          ) : (
-            "Run agent"
-          )}
-        </button>
+        <div className="mt-6 flex flex-col gap-2">
+          <span className="text-xs font-medium uppercase tracking-[0.1em] text-[#737373]">
+            Who signs
+          </span>
+          <div className="inline-flex w-full rounded-full bg-[#f5f5f5] p-1 sm:w-auto">
+            {(
+              [
+                ["agent", "Agent wallet (demo)"],
+                ["self", "My wallet"],
+              ] as const
+            ).map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                onClick={() => setMode(value)}
+                disabled={status === "streaming"}
+                aria-pressed={mode === value}
+                className={`flex-1 rounded-full px-5 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 sm:flex-none ${
+                  mode === value
+                    ? "bg-white text-black shadow-[0_1px_2px_rgba(0,0,0,0.06)]"
+                    : "text-[#737373] hover:text-black"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <p className="text-xs leading-relaxed text-[#737373]">
+            {mode === "agent"
+              ? "Runs on the shared demo wallet. Positions belong to the agent, not to you."
+              : "The agent plans, you sign. Positions are minted to your wallet."}
+          </p>
+        </div>
+
+        {mode === "agent" && (
+          <button
+            type="button"
+            onClick={handleSubmit}
+            disabled={status === "streaming"}
+            className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-full bg-black px-8 py-3 text-sm font-medium text-white transition-all duration-200 hover:scale-[1.02] hover:bg-[#171717] hover:ring-2 hover:ring-[#e91e63]/30 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
+          >
+            {status === "streaming" ? (
+              <>
+                <Spinner className="h-5 w-5 animate-spin" />
+                <span>Running…</span>
+              </>
+            ) : (
+              "Run agent"
+            )}
+          </button>
+        )}
       </div>
 
-      {showStream && (
+      {mode === "self" && (
+        <div className="p-8 lg:p-10">
+          <AgentPlan intent={intent} amountBtc={amountBtc} />
+        </div>
+      )}
+
+      {mode === "agent" && showStream && (
         <div className="flex flex-col">
           {initializing && status === "streaming" && (
             <FadeIn className="border-b border-[#e5e5e5] p-8 lg:p-10">
