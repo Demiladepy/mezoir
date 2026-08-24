@@ -16,11 +16,12 @@ Won 1st place, MEZO track, Mezo Hackathon 2026. Now being built out as a product
 
 ## Architecture facts that aren't obvious from the code
 
-- **The agent service is the source of truth.** The frontend never builds or signs a tx;
-  it calls the agent, which signs with `AGENT_OPERATOR_PRIVATE_KEY`. The connected
-  browser wallet is currently **display-only** — the user's address is never sent to the
-  agent, and every user's actions execute from the one shared operator wallet. Moving to
-  user-owned execution is the v0.2 roadmap item, and it touches nearly every layer.
+- **There are two execution paths, and they differ in who owns the result.** The v0.1
+  path (`/agent/execute_stream`) signs everything with `AGENT_OPERATOR_PRIVATE_KEY`, so
+  positions belong to the shared operator wallet; it still runs the deployed demo. The
+  v0.2 path (`/agent/plan`) only *plans* — the user's wallet signs and owns the veNFT,
+  and the agent votes as a delegated manager. The UI toggle in `intent-picker.tsx`
+  picks between them. Adding a feature usually means touching both.
 - **`web/` is Vite + React, not Next.js.** The stray `.next/`, `next.svg`, and
   `vercel.svg` are leftovers from a migration. Client env vars are `VITE_*` on
   `import.meta.env` (see `web/AGENTS.md`).
@@ -82,7 +83,8 @@ The whole suite runs offline: no chain, no subgraph, no LLM.
 ## v0.2 — user-owned execution
 
 Roadmap v0.2 is "cross-chain onboarding, user-owned operator keys" (plus real Mezo
-gauge integration, per the Stack table). The shape being built:
+gauge integration, per the Stack table). **User-owned execution is built end to end;
+cross-chain onboarding and real gauge integration are not started.** The shape:
 
 - `POST /agent/plan` decides what to do and returns **unsigned** calldata for the
   user's wallet to sign. It touches no keys and sends nothing on-chain.
@@ -95,6 +97,19 @@ gauge integration, per the Stack table). The shape being built:
 - Reads are address-scoped via `services/accounts.py`. The `operator_*` snapshot keys
   are historical names kept for wire compatibility; they hold whichever owner was read,
   and `is_operator` says which.
+
+- `POST /agent/execute_delegated` is the other half of the flow: after the user has
+  signed the lock and the delegation, the agent casts the gauge vote with its own key.
+  **It checks `ownerOf` before voting** — the chain enforces manager rights anyway, but
+  without that check any caller could make the operator spend gas voting with a
+  stranger's position. The ABIs have no `allowedManager` getter, so ownership is the
+  strongest off-chain guard available.
+
+The full user-owned run is: approve → `createLock` → `setAllowedManager` (all signed by
+the user, in that order — the delegation is meaningless before the position exists) →
+agent votes. `web/src/components/agent-plan.tsx` drives it, signing one transaction at a
+time and stopping the queue on the first failure, since every later step depends on an
+earlier one.
 
 The v0.1 operator-signed path (`/agent/execute_stream`) is untouched and still runs the
 deployed demo.
@@ -110,7 +125,12 @@ deployed demo.
   nonce. The v0.2 plan path sidesteps this entirely.
 - MEZO lock amount is hardcoded to `0.001` in `strategy.py`; the UI only collects a BTC
   amount.
-- Frontend still calls `/agent/execute_stream`; wiring it to `/agent/plan` + wagmi
-  signing is the next step.
+- The gauge is still `MockGauge`; real Mezo gauge integration is unstarted, as is
+  cross-chain onboarding. Both are v0.2 scope.
+- `/agent/execute_delegated` spends operator gas on request. Ownership is checked, but
+  nothing rate-limits it — fine for testnet, not for mainnet.
+- The delegated vote resolves the token by "newest veMEZO position", not by the token
+  the plan actually created. With one run at a time that is the same token; it would
+  not survive concurrent runs for one user.
 - `contracts/tools/foundry/*.exe` and `foundry.zip` (~260 MB) are committed, plus
   `mezo_video.mp4` twice. This is most of the 202 MB `.git`.

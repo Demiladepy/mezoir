@@ -191,6 +191,7 @@ cp .env.example .env
 | `GET` | `/agent/dashboard` | Live positions (Goldsky → RPC fallback); `?address=` to scope to a wallet |
 | `GET` | `/agent/execute_stream` | **SSE** — full intent run (operator-signed) |
 | `POST` | `/agent/plan` | Decide actions, return **unsigned** txs for the user to sign |
+| `POST` | `/agent/execute_delegated` | Agent casts the gauge vote on a position the user owns |
 | `GET` | `/agent/lock/{id}` | veBTC lock read |
 | `GET` | `/agent/lock_mezo/{id}` | veMEZO lock read |
 | `POST` | `/agent/lock_btc` | Lock BTC |
@@ -217,8 +218,8 @@ cp .env.example .env
 
 | Version | Scope |
 |---------|--------|
-| **v0.1** *(now)* | Single operator, preset intents, SSE UX, testnet txs |
-| **v0.2** *(in progress)* | Cross-chain onboarding, user-owned operator keys, real Mezo gauge integration |
+| **v0.1** *(shipped)* | Single operator, preset intents, SSE UX, testnet txs |
+| **v0.2** *(in progress)* | **User-owned execution — done:** the agent plans, your wallet signs and owns the veNFT, and the agent votes as a delegated manager. **Remaining:** cross-chain onboarding, real Mezo gauge integration |
 | **v0.3** | Strategy marketplace — plug-in intents |
 | **v1.0** | Default execution layer across Mezo ve venues |
 
