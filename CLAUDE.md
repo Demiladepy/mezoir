@@ -114,6 +114,48 @@ earlier one.
 The v0.1 operator-signed path (`/agent/execute_stream`) is untouched and still runs the
 deployed demo.
 
+## Network selection (testnet / mainnet)
+
+`MEZO_NETWORK` picks the network for the agent, `VITE_MEZO_NETWORK` for the web app.
+Both default to `testnet`, so nothing changes for existing deployments. Chain id, RPC
+and explorer host all come from `services/network.py` (`lib/network.ts` on the web
+side) — they used to be hardcoded in three services and four components.
+
+**Mainnet values are not defaulted, and that is deliberate.** `MEZO_MAINNET_CHAIN_ID`,
+`_RPC_URL` and `_EXPLORER_URL` must be set explicitly or startup fails with a message
+naming what is missing. A guessed chain id is the worst failure mode available here:
+the wallet signs something invalid, or valid on a chain the user never intended.
+
+The two networks must agree. If the agent is on mainnet and the UI on testnet, the
+plan comes back with a mainnet `chainId` and the wallet is asked to sign for a chain
+it is not connected to.
+
+**On mainnet the v0.1 operator-signed endpoints (`/agent/lock_btc`, `/agent/lock_mezo`,
+`/agent/execute`, `/agent/execute_stream`) return 403** unless
+`ALLOW_OPERATOR_SIGNING_ON_MAINNET=true`. They spend from one shared key, so on mainnet
+an open endpoint is an open wallet — `/agent/execute_stream` takes the amount straight
+off the query string. `/agent/plan` and `/agent/execute_delegated` stay open: the first
+holds no keys, and the second only votes with positions the caller already owns.
+
+## Mainnet readiness
+
+Done: network config, the mainnet gate, user-owned execution end to end, address-scoped
+reads, 165 offline tests, CI.
+
+Still blocking, and needing information this repo does not contain:
+
+1. **The gauge is `MockGauge`.** There is no real Voter/gauge address anywhere in the
+   repo. Voting on mainnet against a mock is not possible, and the interface may not
+   match `app/abis/gauge.json`. Needs the deployed address + ABI.
+2. **Mainnet chain id, RPC and explorer** — the three env vars above.
+3. **veBTC/veMEZO mainnet proxy addresses** for `VEBTC_PROXY_ADDRESS` /
+   `VEMEZO_PROXY_ADDRESS`; the current defaults are Matsnet.
+4. **A Goldsky subgraph pointed at mainnet**, or the dashboard silently falls back to
+   ~10 `eth_call`s per refresh against mainnet RPC.
+5. **The user-signed path has never been exercised against a real chain.** It is
+   verified by tests and by a live plan call, but no transaction from it has been
+   signed and mined.
+
 ## Known gaps
 
 - **`increaseUnlockTime` is in neither ABI** (`app/abis/vebtc.json`, `vemezo.json`), so

@@ -1,3 +1,5 @@
+import { EXPLORER_BASE } from "@/lib/network";
+
 function SocialX() {
   return (
     <svg className="h-4 w-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
@@ -78,7 +80,7 @@ export function Footer() {
                 GitHub
               </FooterLink>
               <FooterLink href="https://mezo.org/docs/">Mezo Docs</FooterLink>
-              <FooterLink href="https://explorer.test.mezo.org">
+              <FooterLink href={EXPLORER_BASE}>
                 Mezo Testnet Explorer
               </FooterLink>
               <FooterLink href="https://discord.mezo.org">Mezo Discord</FooterLink>

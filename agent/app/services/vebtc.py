@@ -14,13 +14,16 @@ from dotenv import load_dotenv
 from web3 import Web3
 
 from app.services import accounts, locks, vemezo
+from app.services import network
 from app.services.w3_poa import make_http_web3
 
 load_dotenv()
 
 # ---- Config ----
-RPC_URL = os.getenv("MEZO_TESTNET_RPC_URL", "https://rpc.test.mezo.org")
-CHAIN_ID = int(os.getenv("MEZO_TESTNET_CHAIN_ID", "31611"))
+# Resolved at import, as before; MEZO_NETWORK now decides which network that is.
+_NETWORK = network.get_network()
+RPC_URL = _NETWORK.rpc_url
+CHAIN_ID = _NETWORK.chain_id
 VEBTC_PROXY = os.getenv("VEBTC_PROXY_ADDRESS", "0xB63fcCd03521Cf21907627bd7fA465C129479231")
 OPERATOR_PK = os.getenv("AGENT_OPERATOR_PRIVATE_KEY", "")
 # Mezo BTC ERC20 precompile (public address, not a secret).

@@ -3,6 +3,7 @@ import { parseAbiItem, parseEventLogs } from "viem";
 import { useAccount, useConfig, useSendTransaction, useSwitchChain } from "wagmi";
 import { waitForTransactionReceipt } from "wagmi/actions";
 
+import { MEZO_CHAIN_ID, MEZO_NETWORK, explorerTxUrl } from "@/lib/network";
 import {
   executeDelegated,
   fetchPlan,
@@ -12,7 +13,6 @@ import {
   type UnsignedTx,
 } from "@/lib/agent-plan";
 
-const MEZO_TESTNET_ID = 31611;
 
 /**
  * Emitted by veBTC/veMEZO on createLock. Reading tokenId straight out of the lock
@@ -48,10 +48,6 @@ interface TxState {
   status: TxStatus;
   hash?: `0x${string}`;
   error?: string;
-}
-
-function explorerUrl(hash: string): string {
-  return `https://explorer.test.mezo.org/tx/${hash}`;
 }
 
 function StatusDot({ status }: { status: TxStatus }) {
@@ -98,7 +94,7 @@ export function AgentPlan({
   const [vote, setVote] = useState<DelegatedVoteResult | null>(null);
   const [voteError, setVoteError] = useState<string | null>(null);
 
-  const wrongChain = isConnected && chain?.id !== MEZO_TESTNET_ID;
+  const wrongChain = isConnected && chain?.id !== MEZO_CHAIN_ID;
 
   const handlePlan = useCallback(async () => {
     if (!address) return;
@@ -214,11 +210,11 @@ export function AgentPlan({
         </div>
         {wrongChain ? (
           <button
-            onClick={() => switchChain({ chainId: MEZO_TESTNET_ID })}
+            onClick={() => switchChain({ chainId: MEZO_CHAIN_ID })}
             disabled={switching}
             className="rounded-2xl bg-[#e91e63] px-5 py-2.5 text-sm font-medium text-white disabled:opacity-50"
           >
-            {switching ? "Switching…" : "Switch to Mezo testnet"}
+            {switching ? "Switching…" : `Switch to Mezo ${MEZO_NETWORK.name}`}
           </button>
         ) : (
           <button
@@ -261,7 +257,7 @@ export function AgentPlan({
                   </p>
                   {entry.hash && (
                     <a
-                      href={explorerUrl(entry.hash)}
+                      href={explorerTxUrl(entry.hash)}
                       target="_blank"
                       rel="noreferrer"
                       className="mt-1 inline-block font-mono text-xs text-[#e91e63] underline"

@@ -12,7 +12,16 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from langgraph.graph import END, StateGraph
 from pydantic import BaseModel, Field
 
-from app.services import accounts, gauge, goldsky, strategy, transactions, vebtc, vemezo
+from app.services import (
+    accounts,
+    gauge,
+    goldsky,
+    network,
+    strategy,
+    transactions,
+    vebtc,
+    vemezo,
+)
 from app.services.context import build_action_context
 from app.services.intent import parse_intent_llm
 from app.services.strategy import (
@@ -55,9 +64,7 @@ async def unhandled_exception_handler(_request: Request, exc: Exception) -> JSON
 
 
 def _explorer_tx_url(tx_hash: str) -> str:
-    if tx_hash.startswith("0x"):
-        return f"https://explorer.test.mezo.org/tx/{tx_hash}"
-    return f"https://explorer.test.mezo.org/tx/0x{tx_hash}"
+    return network.explorer_tx_url(tx_hash)
 
 
 class EchoState(TypedDict):
@@ -142,19 +149,36 @@ def echo(payload: dict[str, str]) -> dict[str, str]:
     return {"response": result["response"]}
 
 
+def _require_operator_signing() -> None:
+    """
+    Guard the v0.1 custody paths. They sign with one shared key, so on mainnet any
+    caller could spend real BTC from it. Off unless deliberately enabled.
+    """
+    if not network.operator_signing_allowed():
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                "Operator-signed execution is disabled on mainnet. Use POST /agent/plan "
+                "and sign with your own wallet, or set ALLOW_OPERATOR_SIGNING_ON_MAINNET=true "
+                "to re-enable the shared-key demo path."
+            ),
+        )
+
+
 @app.post("/agent/lock_btc", response_model=LockBtcResponse)
 def lock_btc_endpoint(req: LockBtcRequest):
     """
     First end-to-end action.
     Locks BTC into veBTC on Mezo testnet via the agent's operator wallet.
     """
+    _require_operator_signing()
     try:
         result = vebtc.lock_btc(req.amount_btc, req.duration_days)
         return LockBtcResponse(
             tx_hash=result["tx_hash"],
             token_id=result["token_id"],
             block_number=result["block_number"],
-            explorer_url=f"https://explorer.test.mezo.org/tx/{result['tx_hash']}",
+            explorer_url=_explorer_tx_url(result['tx_hash']),
         )
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -162,13 +186,14 @@ def lock_btc_endpoint(req: LockBtcRequest):
 
 @app.post("/agent/lock_mezo", response_model=LockMezoResponse)
 def lock_mezo_endpoint(req: LockMezoRequest):
+    _require_operator_signing()
     try:
         result = vemezo.lock_mezo(req.amount_mezo, req.duration_days)
         return LockMezoResponse(
             tx_hash=result["tx_hash"],
             token_id=result["token_id"],
             block_number=result["block_number"],
-            explorer_url=f"https://explorer.test.mezo.org/tx/{result['tx_hash']}",
+            explorer_url=_explorer_tx_url(result['tx_hash']),
         )
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -403,6 +428,7 @@ async def execute_delegated_endpoint(body: DelegatedVoteRequest):
 
 @app.post("/agent/execute")
 def execute_endpoint(body: ExecuteRequest):
+    _require_operator_signing()
     parsed = parse_intent_llm(body.intent)
     chain_snapshot = vebtc.read_chain_snapshot(body.user_address)
     decision_pack = select_actions_with_decisions(parsed, body.amount_btc, chain_snapshot)
@@ -471,10 +497,7 @@ def execute_endpoint(body: ExecuteRequest):
             else:
                 continue
             tx_hash = details["tx_hash"]
-            explorer_url = (
-                "https://explorer.test.mezo.org/tx/0x"
-                f"{tx_hash if not tx_hash.startswith('0x') else tx_hash[2:]}"
-            )
+            explorer_url = _explorer_tx_url(tx_hash)
             entry: dict = {
                 "action": atype,
                 "success": True,
@@ -531,6 +554,7 @@ def execute_endpoint(body: ExecuteRequest):
 async def execute_stream_endpoint(
     intent: str, amount_btc: float, user_address: str | None = None
 ):
+    _require_operator_signing()
     if user_address is not None and accounts.normalize(user_address) is None:
         raise HTTPException(status_code=400, detail=f"invalid address: {user_address}")
     req = ExecuteRequest(
@@ -836,10 +860,7 @@ async def execute_stream_endpoint(
                 await asyncio.sleep(0)
 
                 tx_hash = details["tx_hash"]
-                explorer_url = (
-                    "https://explorer.test.mezo.org/tx/0x"
-                    f"{tx_hash if not tx_hash.startswith('0x') else tx_hash[2:]}"
-                )
+                explorer_url = _explorer_tx_url(tx_hash)
                 rationale_out = rationale
                 try:
                     ctx = build_action_context(action, parsed.model_dump(), snapshot)

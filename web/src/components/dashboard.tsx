@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { useAccount } from "wagmi";
 import { AGENT_URL } from "@/lib/agent-url";
+import { EXPLORER_BASE } from "@/lib/network";
 
-const EXPLORER = "https://explorer.test.mezo.org";
+const EXPLORER = EXPLORER_BASE;
 
 interface DashboardData {
   btc_positions: number;

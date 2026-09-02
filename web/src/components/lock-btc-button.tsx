@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useAccount, useSwitchChain } from "wagmi";
 
 import { AGENT_URL } from "@/lib/agent-url";
+import { MEZO_CHAIN_ID } from "@/lib/network";
 
 interface LockResult {
   tx_hash: string;
@@ -22,7 +23,7 @@ interface LockInfo {
 export function LockBtcButton() {
   const { chain } = useAccount();
   const { switchChain, isPending } = useSwitchChain();
-  const isWrongChain = chain && chain.id !== 31611;
+  const isWrongChain = chain && chain.id !== MEZO_CHAIN_ID;
 
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<LockResult | null>(null);
@@ -63,7 +64,7 @@ export function LockBtcButton() {
     <div className="flex flex-col gap-3">
       {isWrongChain && (
         <button
-          onClick={() => switchChain({ chainId: 31611 })}
+          onClick={() => switchChain({ chainId: MEZO_CHAIN_ID })}
           disabled={isPending}
           className="rounded-lg bg-orange-500 px-6 py-3 text-white"
         >
