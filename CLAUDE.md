@@ -144,9 +144,17 @@ reads, 165 offline tests, CI.
 
 Still blocking, and needing information this repo does not contain:
 
-1. **The gauge is `MockGauge`.** There is no real Voter/gauge address anywhere in the
-   repo. Voting on mainnet against a mock is not possible, and the interface may not
-   match `app/abis/gauge.json`. Needs the deployed address + ABI.
+1. **The gauge is `MockGauge`, but the real Voter has been found on-chain.**
+   `veMEZO.voter()` returns `0x21d7bDF5a5929AD179F8cA0c9014A0B62ae6Bfd1` — a live
+   ve(3,3) Voter proxy (impl `0xd3929dd0…b759`) whose `ve()` is our veMEZO. It reports
+   `length() = 659` and `totalWeight() ≈ 7.36e24`, and emits
+   `Voted(address indexed voter, address indexed pool, uint256 indexed tokenId, …)` —
+   36 real votes in a recent 14k-block window. `lastVoted(uint256)` and
+   `usedWeights(uint256)` exist, so the canonical
+   `vote(uint256 tokenId, address[] poolVote, uint256[] weights)` shape applies.
+   **Votes target pools, not gauges** — that is the interface change to make.
+   Still unknown: how to enumerate pools (`pools(uint256)`, `gauges(address)` and the
+   usual getters all revert), and whether veBTC has its own separate Voter.
 2. **Mainnet chain id, RPC and explorer** — the three env vars above.
 3. **veBTC/veMEZO mainnet proxy addresses** for `VEBTC_PROXY_ADDRESS` /
    `VEMEZO_PROXY_ADDRESS`; the current defaults are Matsnet.
@@ -157,6 +165,20 @@ Still blocking, and needing information this repo does not contain:
    signed and mined.
 
 ## Known gaps
+
+- **Transaction receipts are never checked for revert.** Nine `wait_for_transaction_receipt`
+  call sites, zero `status` checks, so a reverted transaction is reported to the user as a
+  success with an explorer link. This is why gauge voting appeared to work for months:
+  tx `0x7f2c049d…` was rendered as a cast vote and has `status: 0`, `gasUsed == gas limit`,
+  zero logs. `MockGauge.totalVotes()` and `votes(806)` are both `0`, and the subgraph has
+  never indexed a single `Voted` event. **Fix this before trusting any success report.**
+- **`MockGauge.vote()` reverts with empty data** even though the operator owns the token
+  and the weight is non-zero, so it is not one of the contract's own `require`s. The
+  deployed bytecode is 2230 bytes and `gaugeName()` reverts, so the deployed contract
+  does not match `contracts/src/MockGauge.sol` — do not assume the repo source is what
+  is live at `GAUGE_ADDRESS`.
+- **`MEZO_TESTNET_RPC_URL` is the public `rpc.test.mezo.org`,** not the Validation Cloud
+  endpoint the README claims as a sponsor integration.
 
 - **`increaseUnlockTime` is in neither ABI** (`app/abis/vebtc.json`, `vemezo.json`), so
   no extend is executable. Option generation is gated on `supports_extend()` — before
