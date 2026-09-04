@@ -414,11 +414,12 @@ async def execute_delegated_endpoint(body: DelegatedVoteRequest):
     _last_delegated_vote[user_address] = now
 
     weight = int(body.weight_wei or strategy.DEFAULT_VOTE_WEIGHT_WEI)
-    target = await asyncio.to_thread(voter.default_gauge)
+    choice = await asyncio.to_thread(voter.select_gauge, user_address)
+    target = choice["gauge"]
     if not target:
         raise HTTPException(
             status_code=503,
-            detail="no live gauge available to vote for; set MEZO_TARGET_GAUGE_ADDRESS",
+            detail=f"no gauge to vote for: {choice['reason']}",
         )
     try:
         details = await asyncio.to_thread(voter.vote_and_poke, token_id, target, weight)
@@ -431,6 +432,8 @@ async def execute_delegated_endpoint(body: DelegatedVoteRequest):
         "weight_wei": str(weight),
         "gauge_name": summary.get("gauge_name"),
         "gauge_address": summary.get("gauge_address"),
+        "gauge_reason": choice["reason"],
+        "gauge_strategy": choice["strategy"],
         "poke_tx_hash": details.get("poke_tx_hash"),
         "poke_error": details.get("poke_error"),
         "tx_hash": details["tx_hash"],
@@ -499,11 +502,13 @@ def execute_endpoint(body: ExecuteRequest):
                     if last_mezo_token_id is None:
                         continue
                     p["token_id"] = last_mezo_token_id
-                target = voter.default_gauge()
+                choice = voter.select_gauge(body.user_address)
+                target = choice["gauge"]
                 if not target:
-                    raise RuntimeError("no live gauge available to vote for")
+                    raise RuntimeError(f"no gauge to vote for: {choice['reason']}")
                 details = voter.vote_and_poke(int(p["token_id"]), target, int(p["weight"]))
-                details["gauge_name"] = voter.gauge_summary(target).get("gauge_name")
+                details["gauge_name"] = voter.gauge_label(target)
+                details["gauge_reason"] = choice["reason"]
                 details["token_id"] = int(p["token_id"])
                 details["weight"] = int(p["weight"])
             elif atype == "set_allowed_manager":
@@ -842,15 +847,26 @@ async def execute_stream_endpoint(
                         }
                     )
                     await asyncio.sleep(0)
-                    target = await asyncio.to_thread(voter.default_gauge)
+                    choice = await asyncio.to_thread(voter.select_gauge, req.user_address)
+                    target = choice["gauge"]
                     if not target:
-                        raise RuntimeError("no live gauge available to vote for")
+                        raise RuntimeError(f"no gauge to vote for: {choice['reason']}")
+                    yield _sse(
+                        {
+                            "type": "log",
+                            "timestamp": _ts(),
+                            "message": (
+                                f"Chose gauge {voter.gauge_label(target)} — "
+                                f"{choice['reason']}"
+                            ),
+                        }
+                    )
+                    await asyncio.sleep(0)
                     details = await asyncio.to_thread(
                         voter.vote_and_poke, int(p["token_id"]), target, int(p["weight"])
                     )
-                    details["gauge_name"] = (
-                        await asyncio.to_thread(voter.gauge_summary, target)
-                    ).get("gauge_name")
+                    details["gauge_name"] = voter.gauge_label(target)
+                    details["gauge_reason"] = choice["reason"]
                     details["token_id"] = int(p["token_id"])
                     details["weight"] = int(p["weight"])
                     yield _sse(

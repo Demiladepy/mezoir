@@ -27,7 +27,7 @@ def client():
     main._last_delegated_vote.clear()
 
 
-GAUGE = "0xE32939daEd7142ddFF0e13535F8A64eC362b14f3"
+GAUGE = "0xe32939daEd7142ddFF0e13535F8A64eC362b14f3"
 
 
 @pytest.fixture
@@ -40,7 +40,16 @@ def votes(monkeypatch):
         return dict(VOTE_RECEIPT, poke_tx_hash="0xpoke", poke_error=None)
 
     monkeypatch.setattr(voter, "vote_and_poke", fake_vote)
-    monkeypatch.setattr(voter, "default_gauge", lambda: GAUGE)
+    monkeypatch.setattr(
+        voter,
+        "select_gauge",
+        lambda owner=None, strategy=None: {
+            "gauge": GAUGE,
+            "reason": "stubbed",
+            "strategy": "test",
+            "considered": 1,
+        },
+    )
     monkeypatch.setattr(
         voter,
         "gauge_summary",

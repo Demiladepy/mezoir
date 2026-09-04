@@ -65,8 +65,21 @@ class AlreadyVotedThisEpoch(RuntimeError):
     """This position already voted in the current epoch; the Voter allows one."""
 
 
+_w3_client: Optional[Web3] = None
+
+
 def _w3() -> Web3:
-    return make_http_web3(RPC_URL)
+    """
+    One shared client.
+
+    Every read helper calls this, and scoring a slate of gauges makes dozens of them.
+    Building a fresh HTTPProvider each time meant a new TCP connection per read, which
+    took selection past 280 seconds and made it unusable in a request path.
+    """
+    global _w3_client
+    if _w3_client is None:
+        _w3_client = make_http_web3(RPC_URL)
+    return _w3_client
 
 
 def _contract(w3: Web3):
@@ -193,7 +206,7 @@ def has_voted_this_epoch(token_id: int, now: int) -> bool:
     return locks.week_start(voted_at) == locks.week_start(now)
 
 
-def discover_gauges(limit: int = 25, lookback_blocks: int = 60_000) -> list[str]:
+def discover_gauges(limit: int = 25, lookback_blocks: int = 8_000) -> list[str]:
     """
     Live gauge addresses, newest activity first.
 
@@ -425,3 +438,162 @@ def gauge_summary(gauge: Optional[str]) -> dict[str, Any]:
         "gauge_name": gauge_label(target),
         "gauge_weight": weight,
     }
+
+
+# ---- Gauge selection ---------------------------------------------------------
+
+# "self"           — boost the caller's own veBTC position where it can be identified
+# "least_crowded"  — the live gauge carrying the least weight, so this vote is the
+#                    largest possible share of whatever that gauge pays out
+# "most_active"    — the gauge with the most weight behind it
+GAUGE_STRATEGY = os.getenv("MEZO_GAUGE_STRATEGY", "self").strip().lower()
+
+# Small enough to decide inside one request; the slate comes from recent voting
+# activity, so the extra candidates add little.
+_SELECTION_SLATE = 5
+# Measured against the public Matsnet RPC: ~1s for isAlive, ~2.6s for weights, ~1.1s
+# for a balance read. Scoring is therefore bounded by wall-clock, not candidate count,
+# and returns the best it found rather than blocking a request indefinitely.
+_SELECTION_BUDGET_SECONDS = float(os.getenv("MEZO_SELECTION_BUDGET_SECONDS", "20"))
+_selection_cache: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}
+
+_BALANCE_ABI = [
+    {
+        "inputs": [{"name": "account", "type": "address"}],
+        "name": "balanceOf",
+        "outputs": [{"name": "", "type": "uint256"}],
+        "stateMutability": "view",
+        "type": "function",
+    }
+]
+
+
+def gauge_weight(gauge: str) -> Optional[int]:
+    """Total weight currently voted onto this gauge."""
+    try:
+        w3 = _w3()
+        return int(
+            _contract(w3).functions.weights(Web3.to_checksum_address(gauge)).call()
+        )
+    except Exception as e:
+        print(f"gauge_weight({gauge}) failed: {e}")
+        return None
+
+
+def owns_gauge(gauge: str, owner: str) -> bool:
+    """
+    Whether `owner` holds the veBTC position this boost gauge tracks.
+
+    Best effort. Each gauge reports totalSupply() == 1, one per veBTC NFT, so a
+    non-zero balance identifies the owner. There is no tokenId-to-gauge getter on the
+    Voter, so a gauge nobody has voted on cannot be found this way at all — see
+    select_gauge's fallback.
+    """
+    try:
+        w3 = _w3()
+        c = w3.eth.contract(
+            address=Web3.to_checksum_address(gauge), abi=_BALANCE_ABI
+        )
+        return int(c.functions.balanceOf(Web3.to_checksum_address(owner)).call()) > 0
+    except Exception:
+        return False
+
+
+def select_gauge(
+    owner: Optional[str] = None, strategy: Optional[str] = None
+) -> dict[str, Any]:
+    """
+    Choose a gauge to vote for, and say why.
+
+    Returns {"gauge", "reason", "strategy", "considered"}. `gauge` is None when nothing
+    live could be found, which callers must treat as "do not vote" rather than
+    substituting a guess — voting for the wrong veBTC position hands someone else the
+    boost the user paid for.
+    """
+    chosen_strategy = (strategy or GAUGE_STRATEGY).lower()
+
+    cache_key = (str(owner or "").lower(), chosen_strategy)
+    cached = _selection_cache.get(cache_key)
+    if cached and (time.time() - cached[0]) < _DISCOVERY_TTL_SECONDS:
+        return cached[1]
+
+    def _remember(result: dict[str, Any]) -> dict[str, Any]:
+        _selection_cache[cache_key] = (time.time(), result)
+        return result
+
+    if TARGET_GAUGE:
+        target = Web3.to_checksum_address(TARGET_GAUGE)
+        if is_gauge(target) and is_alive(target):
+            return _remember({
+                "gauge": target,
+                "reason": "explicitly configured via MEZO_TARGET_GAUGE_ADDRESS",
+                "strategy": "configured",
+                "considered": 1,
+            })
+
+    candidates = discover_gauges(limit=_SELECTION_SLATE)
+    if not candidates:
+        return _remember({
+            "gauge": None,
+            "reason": "no live gauge could be found in recent voting activity",
+            "strategy": chosen_strategy,
+            "considered": 0,
+        })
+
+    deadline = time.monotonic() + _SELECTION_BUDGET_SECONDS
+
+    if chosen_strategy == "self" and owner:
+        for candidate in candidates:
+            if time.monotonic() >= deadline:
+                break
+            if owns_gauge(candidate, owner):
+                return _remember({
+                    "gauge": candidate,
+                    "reason": (
+                        "this is the caller's own veBTC boost gauge, so the vote "
+                        "boosts their position rather than someone else's"
+                    ),
+                    "strategy": "self",
+                    "considered": len(candidates),
+                })
+
+    known: list[tuple[str, int]] = []
+    for candidate in candidates:
+        if time.monotonic() >= deadline and known:
+            # Out of budget with something usable already: decide on what we have
+            # rather than make the caller wait on a slow endpoint.
+            break
+        weight = gauge_weight(candidate)
+        if weight is not None:
+            known.append((candidate, weight))
+    if not known:
+        return _remember({
+            "gauge": candidates[0],
+            "reason": "weights unreadable; fell back to the most recently active gauge",
+            "strategy": chosen_strategy,
+            "considered": len(candidates),
+        })
+
+    if chosen_strategy == "most_active":
+        pick, weight = max(known, key=lambda kv: kv[1])
+        why = f"carries the most weight of {len(known)} live gauges ({weight})"
+    else:
+        # Default for "least_crowded", and where "self" found no owned gauge: a vote
+        # on a lightly-backed gauge is a larger share of what that gauge pays out.
+        pick, weight = min(known, key=lambda kv: kv[1])
+        why = (
+            f"least crowded of {len(known)} live gauges ({weight} weight), so this "
+            "vote takes the largest share of its rewards"
+        )
+        if chosen_strategy == "self":
+            why = (
+                "the caller's own boost gauge could not be identified on-chain, so "
+                "picked the " + why
+            )
+
+    return _remember({
+        "gauge": pick,
+        "reason": why,
+        "strategy": chosen_strategy,
+        "considered": len(candidates),
+    })

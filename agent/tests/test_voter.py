@@ -15,7 +15,7 @@ def _no_cached_gauge(monkeypatch):
     monkeypatch.setattr(voter, "TARGET_GAUGE", "")
 
 
-GAUGE = "0xE32939daEd7142ddFF0e13535F8A64eC362b14f3"
+GAUGE = "0xe32939daEd7142ddFF0e13535F8A64eC362b14f3"
 OTHER = "0x1111111111111111111111111111111111111111"
 
 
@@ -238,3 +238,148 @@ def test_empty_discovery_is_cached_so_polling_does_not_rescan(monkeypatch):
     assert voter.default_gauge() is None
     assert voter.default_gauge() is None
     assert len(calls) == 1, "an empty result must be cached, not rediscovered each call"
+
+
+# ---- gauge selection ----------------------------------------------------------
+
+OWNER = "0x2222222222222222222222222222222222222222"
+
+
+def test_selection_refuses_to_guess_when_nothing_is_live(monkeypatch):
+    """
+    Voting for an arbitrary gauge hands someone else the boost the user paid for, so
+    "no gauge" must reach the caller as a refusal, not a fallback.
+    """
+    monkeypatch.setattr(voter, "discover_gauges", lambda **kw: [])
+    out = voter.select_gauge(OWNER)
+    assert out["gauge"] is None
+    assert "no live gauge" in out["reason"]
+
+
+def test_configured_target_wins_over_every_strategy(monkeypatch):
+    monkeypatch.setattr(voter, "TARGET_GAUGE", GAUGE)
+    _accept_all(monkeypatch)
+    monkeypatch.setattr(voter, "discover_gauges", lambda **kw: pytest.fail("no discovery"))
+    out = voter.select_gauge(OWNER, strategy="least_crowded")
+    assert out["gauge"] == voter.Web3.to_checksum_address(GAUGE)
+    assert out["strategy"] == "configured"
+
+
+def test_self_strategy_prefers_the_callers_own_gauge(monkeypatch):
+    mine = "0x3333333333333333333333333333333333333333"
+    monkeypatch.setattr(voter, "discover_gauges", lambda **kw: [GAUGE, mine])
+    monkeypatch.setattr(voter, "owns_gauge", lambda g, o: g == mine)
+    out = voter.select_gauge(OWNER, strategy="self")
+    assert out["gauge"] == mine
+    assert "own veBTC boost gauge" in out["reason"]
+
+
+def test_self_falls_back_and_says_so_when_no_owned_gauge_is_found(monkeypatch):
+    """
+    A gauge nobody has voted on can't be discovered, so self-boost often can't be
+    resolved. The fallback must be explicit rather than silent.
+    """
+    monkeypatch.setattr(voter, "discover_gauges", lambda **kw: [GAUGE, OTHER])
+    monkeypatch.setattr(voter, "owns_gauge", lambda g, o: False)
+    monkeypatch.setattr(voter, "gauge_weight", lambda g: 500 if g == GAUGE else 10)
+    out = voter.select_gauge(OWNER, strategy="self")
+    assert out["gauge"] == OTHER
+    assert "could not be identified" in out["reason"]
+
+
+def test_least_crowded_picks_the_lowest_weight(monkeypatch):
+    monkeypatch.setattr(voter, "discover_gauges", lambda **kw: [GAUGE, OTHER])
+    monkeypatch.setattr(voter, "gauge_weight", lambda g: 900 if g == GAUGE else 3)
+    out = voter.select_gauge(None, strategy="least_crowded")
+    assert out["gauge"] == OTHER
+    assert "least crowded" in out["reason"]
+
+
+def test_most_active_picks_the_highest_weight(monkeypatch):
+    monkeypatch.setattr(voter, "discover_gauges", lambda **kw: [GAUGE, OTHER])
+    monkeypatch.setattr(voter, "gauge_weight", lambda g: 900 if g == GAUGE else 3)
+    out = voter.select_gauge(None, strategy="most_active")
+    assert out["gauge"] == GAUGE
+    assert "most weight" in out["reason"]
+
+
+def test_unreadable_weights_still_yield_a_choice(monkeypatch):
+    monkeypatch.setattr(voter, "discover_gauges", lambda **kw: [GAUGE, OTHER])
+    monkeypatch.setattr(voter, "gauge_weight", lambda g: None)
+    out = voter.select_gauge(None, strategy="least_crowded")
+    assert out["gauge"] == GAUGE
+    assert "unreadable" in out["reason"]
+
+
+def test_every_choice_carries_a_reason(monkeypatch):
+    """The product's whole claim is that it explains itself; a silent pick breaks it."""
+    monkeypatch.setattr(voter, "discover_gauges", lambda **kw: [GAUGE])
+    monkeypatch.setattr(voter, "gauge_weight", lambda g: 1)
+    monkeypatch.setattr(voter, "owns_gauge", lambda g, o: False)
+    for strategy in ("self", "least_crowded", "most_active"):
+        out = voter.select_gauge(OWNER, strategy=strategy)
+        assert out["reason"], f"{strategy} produced no reason"
+        assert out["considered"] >= 1
+
+
+def test_owns_gauge_is_false_when_the_read_fails(monkeypatch):
+    monkeypatch.setattr(voter, "_w3", lambda: (_ for _ in ()).throw(RuntimeError("rpc")))
+    assert voter.owns_gauge(GAUGE, OWNER) is False
+
+
+def test_selection_is_cached_so_a_polled_ui_does_not_rescore(monkeypatch):
+    """
+    Scoring a slate is dozens of chain reads. Uncached, it timed out entirely when
+    first measured against Matsnet.
+    """
+    calls = []
+    monkeypatch.setattr(voter, "discover_gauges", lambda **kw: (calls.append(1), [GAUGE])[1])
+    monkeypatch.setattr(voter, "gauge_weight", lambda g: 5)
+    monkeypatch.setattr(voter, "owns_gauge", lambda g, o: False)
+
+    first = voter.select_gauge(OWNER, strategy="least_crowded")
+    second = voter.select_gauge(OWNER, strategy="least_crowded")
+    assert first == second
+    assert len(calls) == 1, "a repeated selection must not rescore the slate"
+
+
+def test_different_owners_get_their_own_decision(monkeypatch):
+    """Caching must not hand one wallet another wallet's gauge choice."""
+    monkeypatch.setattr(voter, "discover_gauges", lambda **kw: [GAUGE, OTHER])
+    monkeypatch.setattr(voter, "gauge_weight", lambda g: 5)
+    monkeypatch.setattr(voter, "owns_gauge", lambda g, o: o == OWNER and g == OTHER)
+
+    mine = voter.select_gauge(OWNER, strategy="self")
+    theirs = voter.select_gauge("0x9999999999999999999999999999999999999999", strategy="self")
+    assert mine["gauge"] == OTHER
+    assert theirs["gauge"] != OTHER or theirs["reason"] != mine["reason"]
+
+
+def test_the_client_is_reused(monkeypatch):
+    built = []
+    monkeypatch.setattr(voter, "_w3_client", None)
+    monkeypatch.setattr(voter, "make_http_web3", lambda url: (built.append(url), object())[1])
+    voter._w3()
+    voter._w3()
+    voter._w3()
+    assert len(built) == 1, "each read dialling a new connection is what made this unusable"
+
+
+def test_scoring_stops_at_the_time_budget(monkeypatch):
+    """
+    Reads cost 1-2.6s each on the public RPC. Without a budget, a wide slate blocks the
+    request; selection must return the best it has instead.
+    """
+    monkeypatch.setattr(voter, "discover_gauges", lambda **kw: [GAUGE, OTHER, OWNER])
+    monkeypatch.setattr(voter, "_SELECTION_BUDGET_SECONDS", 0.0)
+    scored = []
+
+    def _slow_weight(g):
+        scored.append(g)
+        return 7
+
+    monkeypatch.setattr(voter, "gauge_weight", _slow_weight)
+    monkeypatch.setattr(voter, "owns_gauge", lambda g, o: False)
+    out = voter.select_gauge(OWNER, strategy="least_crowded")
+    assert out["gauge"] is not None
+    assert len(scored) == 1, "must stop once the budget is spent and one result is in hand"

@@ -45,3 +45,16 @@ def _no_gauge_discovery(monkeypatch):
 
     monkeypatch.setattr(voter, "discover_gauges", lambda **kwargs: [])
     monkeypatch.setattr(voter, "_default_gauge_cache", None)
+
+
+@pytest.fixture(autouse=True)
+def _clear_voter_caches():
+    """
+    Selection is cached for 5 minutes in production; tests must not inherit a decision
+    from a previous test.
+    """
+    from app.services import voter
+
+    voter._selection_cache.clear()
+    yield
+    voter._selection_cache.clear()
