@@ -114,6 +114,42 @@ earlier one.
 The v0.1 operator-signed path (`/agent/execute_stream`) is untouched and still runs the
 deployed demo.
 
+## Accounts and sign-in
+
+Mezoir is multi-tenant now: every user signs in, sees their own dashboard, and exists
+as an account. Before this the app had exactly one identity — the shared operator
+wallet — and served its positions to whoever loaded the page.
+
+Sign-in is a wallet signature, not a password (`services/auth.py`). The agent issues a
+single-use challenge; the wallet signs it; the agent returns a JWT. The challenge pins
+the nonce, an expiry, the address and the chain id, so a signature cannot be replayed,
+reused for another wallet, or accepted from another site or network.
+
+**A verified token beats any address in a request body.** The body is a claim the
+caller typed; the token is proof. Signed in, `/agent/dashboard` ignores `?address=`
+entirely. `REQUIRE_AUTH` (default off) closes the body-address fallback — turn it on
+once the frontend's sign-in has shipped everywhere.
+
+- **`AUTH_SECRET` has no default on purpose.** A shipped constant lets anyone mint a
+  session for any address. Unset means a random per-process secret: development works,
+  and sessions simply do not survive a restart.
+- A missing `Authorization` header is anonymous; a header that is present and invalid
+  is a 401. Do not collapse those two — treating an expired token as anonymous served
+  the operator's positions to a user whose session had lapsed.
+- Disabled accounts are checked on **every** request, not only at sign-in, or a ban
+  waits out a week-long token.
+- Addresses are stored lowercase. Checksum casing is presentational, and storing it as
+  given lets one wallet hold two accounts.
+- **Challenges live in a per-process dict.** Sign-in therefore breaks across multiple
+  workers or replicas: the nonce issued by one is unknown to the others. Needs a shared
+  store before scaling past one process.
+- Accounts live behind `DATABASE_URL`, defaulting to SQLite. On a container with an
+  ephemeral filesystem that loses every account on redeploy — use Postgres in
+  production.
+
+`users.stats()` is the first real usage data the product has, including repeat visits.
+Every figure before this came from one operator wallet.
+
 ## Network selection (testnet / mainnet)
 
 `MEZO_NETWORK` picks the network for the agent, `VITE_MEZO_NETWORK` for the web app.
@@ -144,17 +180,15 @@ reads, 165 offline tests, CI.
 
 Still blocking, and needing information this repo does not contain:
 
-1. **The gauge is `MockGauge`, but the real Voter has been found on-chain.**
-   `veMEZO.voter()` returns `0x21d7bDF5a5929AD179F8cA0c9014A0B62ae6Bfd1` — a live
-   ve(3,3) Voter proxy (impl `0xd3929dd0…b759`) whose `ve()` is our veMEZO. It reports
-   `length() = 659` and `totalWeight() ≈ 7.36e24`, and emits
-   `Voted(address indexed voter, address indexed pool, uint256 indexed tokenId, …)` —
-   36 real votes in a recent 14k-block window. `lastVoted(uint256)` and
-   `usedWeights(uint256)` exist, so the canonical
-   `vote(uint256 tokenId, address[] poolVote, uint256[] weights)` shape applies.
-   **Votes target pools, not gauges** — that is the interface change to make.
-   Still unknown: how to enumerate pools (`pools(uint256)`, `gauges(address)` and the
-   usual getters all revert), and whether veBTC has its own separate Voter.
+1. **Gauge voting is wired to the real Voter and verified by simulation, but never
+   broadcast.** `services/voter.py` votes on `0x21d7bDF5a5929AD179F8cA0c9014A0B62ae6Bfd1`
+   with `vote(tokenId, address[] gauges, uint256[] weights)`, then **pokes** — Mezo Earn
+   applies no boost until the position is poked, so `vote_and_poke` is the unit of work.
+   veMEZO votes on gauge addresses directly; there is no pool indirection on this Voter.
+   No vote has actually been sent yet: every check so far is `eth_call`.
+   Still unknown: how to map a veBTC tokenId to its boost gauge. Every getter reverts,
+   so a gauge is only discoverable once somebody has voted on it, which makes self-boost
+   best-effort — `select_gauge` says so in its reason rather than voting for a stranger.
 2. **Mainnet chain id, RPC and explorer** — the three env vars above.
 3. **veBTC/veMEZO mainnet proxy addresses** for `VEBTC_PROXY_ADDRESS` /
    `VEMEZO_PROXY_ADDRESS`; the current defaults are Matsnet.
@@ -166,12 +200,10 @@ Still blocking, and needing information this repo does not contain:
 
 ## Known gaps
 
-- **Transaction receipts are never checked for revert.** Nine `wait_for_transaction_receipt`
-  call sites, zero `status` checks, so a reverted transaction is reported to the user as a
-  success with an explorer link. This is why gauge voting appeared to work for months:
-  tx `0x7f2c049d…` was rendered as a cast vote and has `status: 0`, `gasUsed == gas limit`,
-  zero logs. `MockGauge.totalVotes()` and `votes(806)` are both `0`, and the subgraph has
-  never indexed a single `Voted` event. **Fix this before trusting any success report.**
+- ~~Transaction receipts are never checked for revert.~~ **Fixed.** `w3_poa.wait_for_success`
+  requires `status == 1` and raises `TransactionReverted` otherwise; a test asserts no
+  service calls `wait_for_transaction_receipt` directly. This had hidden four months of
+  reverted gauge votes reported as successes with explorer links.
 - **`MockGauge.vote()` reverts with empty data** even though the operator owns the token
   and the weight is non-zero, so it is not one of the contract's own `require`s. The
   deployed bytecode is 2230 bytes and `gaugeName()` reverts, so the deployed contract
@@ -189,8 +221,8 @@ Still blocking, and needing information this repo does not contain:
   nonce. The v0.2 plan path sidesteps this entirely.
 - MEZO lock amount is hardcoded to `0.001` in `strategy.py`; the UI only collects a BTC
   amount.
-- The gauge is still `MockGauge`; real Mezo gauge integration is unstarted, as is
-  cross-chain onboarding. Both are v0.2 scope.
+- Cross-chain onboarding is unstarted (v0.2 scope). MockGauge is retired — see the
+  Voter notes above.
 - `/agent/execute_delegated` spends operator gas on request. Ownership is checked and a
   per-address cooldown throttles repeats, but the cooldown is in-process — it resets on
   restart and isn't shared across replicas. The real fix is for the vote to be paid for
