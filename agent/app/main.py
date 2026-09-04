@@ -258,7 +258,8 @@ async def _build_dashboard(owner_address: str | None = None) -> dict:
                 gauge_state = await asyncio.to_thread(voter.get_voter_state)
                 dash["gauge_total_votes_wei"] = str(gauge_state.get("total_weight") or 0)
                 for v in dash["active_votes"]:
-                    v["gauge_name"] = gauge_state.get("gauge_name")
+                    # Each vote names its own gauge; voter-wide state has no such field.
+                    v["gauge_name"] = voter.gauge_label(v.get("gauge"))
                 dash["is_operator"] = accounts.is_operator(operator)
                 print("dashboard via goldsky")
                 return dash
@@ -284,9 +285,7 @@ async def _build_dashboard(owner_address: str | None = None) -> dict:
                         {
                             "token_id": int(newest_id),
                             "weight_wei": str(vote_weight),
-                            "gauge_name": (
-                                await asyncio.to_thread(voter.gauge_summary, target)
-                            ).get("gauge_name"),
+                            "gauge_name": voter.gauge_label(target),
                         }
                     )
             except Exception:

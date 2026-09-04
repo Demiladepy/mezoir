@@ -19,14 +19,40 @@ GAUGE = "0xE32939daEd7142ddFF0e13535F8A64eC362b14f3"
 OTHER = "0x1111111111111111111111111111111111111111"
 
 
+def _fake_chain(monkeypatch, *, recognised=True, alive=True, voted=False, extra=None):
+    """
+    Stand in for the Voter's pre-vote reads.
+
+    vote() reads isGauge/isAlive/timestamp through the contract directly rather than
+    the tolerant helpers, so that an RPC failure stays distinguishable from a real No.
+    """
+    class _Fns:
+        def isGauge(self, _a):
+            return type("R", (), {"call": lambda s: recognised})()
+
+        def isAlive(self, _a):
+            return type("R", (), {"call": lambda s: alive})()
+
+        def vote(self, token_id, gauges, weights):
+            if extra is not None:
+                extra["args"] = (token_id, gauges, weights)
+            return "fn"
+
+    w3 = type("W", (), {"eth": type("E", (), {
+        "get_block": lambda s, _b: {"timestamp": 1_788_000_000}})()})()
+    monkeypatch.setattr(voter, "_w3", lambda: w3)
+    monkeypatch.setattr(voter, "_contract", lambda _w3: type("C", (), {"functions": _Fns()})())
+    monkeypatch.setattr(voter, "has_voted_this_epoch", lambda t, n: voted)
+    monkeypatch.setattr(voter, "_account", lambda w3: object())
+
+
 def _accept_all(monkeypatch):
     monkeypatch.setattr(voter, "is_gauge", lambda a: True)
     monkeypatch.setattr(voter, "is_alive", lambda a: True)
 
 
 def test_vote_refuses_an_address_that_is_not_a_gauge(monkeypatch):
-    monkeypatch.setattr(voter, "is_gauge", lambda a: False)
-    monkeypatch.setattr(voter, "is_alive", lambda a: True)
+    _fake_chain(monkeypatch, recognised=False)
     with pytest.raises(voter.NotAGauge, match="not a gauge"):
         voter.vote(806, OTHER)
 
@@ -36,24 +62,14 @@ def test_vote_refuses_a_killed_gauge(monkeypatch):
     A killed gauge still answers isGauge. Voting for one reverts on-chain, so catch it
     before the fee is spent.
     """
-    monkeypatch.setattr(voter, "is_gauge", lambda a: True)
-    monkeypatch.setattr(voter, "is_alive", lambda a: False)
+    _fake_chain(monkeypatch, alive=False)
     with pytest.raises(voter.NotAGauge, match="killed"):
         voter.vote(806, GAUGE)
 
 
 def test_vote_sends_a_single_gauge_ballot(monkeypatch):
-    _accept_all(monkeypatch)
     captured = {}
-
-    class _Fns:
-        def vote(self, token_id, gauges, weights):
-            captured["args"] = (token_id, gauges, weights)
-            return "fn"
-
-    monkeypatch.setattr(voter, "_w3", lambda: object())
-    monkeypatch.setattr(voter, "_contract", lambda w3: type("C", (), {"functions": _Fns()})())
-    monkeypatch.setattr(voter, "_account", lambda w3: object())
+    _fake_chain(monkeypatch, extra=captured)
     monkeypatch.setattr(
         voter, "_send", lambda w3, acct, fn, gas: {"tx_hash": "0xabc", "block_number": 9}
     )
@@ -166,3 +182,59 @@ def test_send_simulates_before_broadcasting(monkeypatch):
     account = type("A", (), {"address": OTHER})()
     with pytest.raises(voter.PreflightFailed, match="not broadcasting"):
         voter._send(object(), account, _Fn(), gas=100)
+
+
+def test_rpc_failure_is_not_reported_as_a_bad_gauge(monkeypatch):
+    """
+    isGauge returning False on error would make a transient RPC fault look like a wrong
+    gauge address, sending the operator to debug something that was never wrong.
+    """
+    class _Boom:
+        def __getattr__(self, _name):
+            raise RuntimeError("rpc timeout")
+
+    monkeypatch.setattr(voter, "_w3", lambda: type("W", (), {"eth": _Boom()})())
+    monkeypatch.setattr(voter, "_contract", lambda w3: _Boom())
+    with pytest.raises(voter.VoterUnavailable, match="could not verify"):
+        voter.vote(806, GAUGE)
+
+
+def test_a_second_vote_in_one_epoch_is_refused_with_a_clear_reason(monkeypatch):
+    class _Fns:
+        def isGauge(self, _a):
+            return type("R", (), {"call": lambda s: True})()
+
+        def isAlive(self, _a):
+            return type("R", (), {"call": lambda s: True})()
+
+    w3 = type("W", (), {"eth": type("E", (), {
+        "get_block": lambda s, _b: {"timestamp": 1_788_000_000}})()})()
+    monkeypatch.setattr(voter, "_w3", lambda: w3)
+    monkeypatch.setattr(voter, "_contract", lambda _w3: type("C", (), {"functions": _Fns()})())
+    monkeypatch.setattr(voter, "has_voted_this_epoch", lambda t, n: True)
+    monkeypatch.setattr(voter, "epoch_vote_end", lambda n: 1_788_994_800)
+
+    with pytest.raises(voter.AlreadyVotedThisEpoch, match="already voted"):
+        voter.vote(806, GAUGE)
+
+
+def test_gauge_label_needs_no_chain_read(monkeypatch):
+    monkeypatch.setattr(voter, "_w3", lambda: pytest.fail("must not touch the chain"))
+    assert "veBTC boost gauge" in voter.gauge_label(GAUGE)
+    assert voter.gauge_label(None) is None
+
+
+def test_empty_discovery_is_cached_so_polling_does_not_rescan(monkeypatch):
+    """The dashboard asks on every refresh; an uncached miss rescans ~30 log windows."""
+    calls = []
+
+    def _discover(**kw):
+        calls.append(1)
+        return []
+
+    monkeypatch.setattr(voter, "discover_gauges", _discover)
+    monkeypatch.setattr(voter, "_default_gauge_checked_at", 0.0)
+    assert voter.default_gauge() is None
+    assert voter.default_gauge() is None
+    assert voter.default_gauge() is None
+    assert len(calls) == 1, "an empty result must be cached, not rediscovered each call"

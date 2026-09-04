@@ -19,6 +19,7 @@ Two consequences the old MockGauge code got wrong:
 
 import json
 import os
+import time
 from pathlib import Path
 from typing import Any, Optional
 
@@ -52,6 +53,16 @@ FULL_WEIGHT = 10_000
 
 class NotAGauge(ValueError):
     """The target is not a live gauge on this Voter."""
+
+
+class VoterUnavailable(RuntimeError):
+    """A Voter read failed. Distinct from a definitive answer -- an RPC hiccup must
+    not be reported as "that is not a gauge", which sends the operator to debug an
+    address that was never wrong."""
+
+
+class AlreadyVotedThisEpoch(RuntimeError):
+    """This position already voted in the current epoch; the Voter allows one."""
 
 
 def _w3() -> Web3:
@@ -273,12 +284,32 @@ def vote(token_id: int, gauge: str, weight: int = FULL_WEIGHT) -> dict[str, Any]
     anyway, and a clear message beats an opaque out-of-gas after the fee is spent.
     """
     target = Web3.to_checksum_address(gauge)
-    if not is_gauge(target):
+    w3 = _w3()
+
+    # Read both flags here rather than via the tolerant helpers: those return False on
+    # any error, which would turn a transient RPC failure into "not a gauge".
+    try:
+        c = _contract(w3)
+        recognised = bool(c.functions.isGauge(target).call())
+        alive = bool(c.functions.isAlive(target).call())
+        now = int(w3.eth.get_block("latest")["timestamp"])
+    except Exception as e:
+        raise VoterUnavailable(f"could not verify gauge {target}: {e}") from e
+
+    if not recognised:
         raise NotAGauge(f"{target} is not a gauge on Voter {VOTER_ADDRESS}")
-    if not is_alive(target):
+    if not alive:
         raise NotAGauge(f"gauge {target} has been killed and cannot receive votes")
 
-    w3 = _w3()
+    # The Voter allows one vote per position per epoch. Say so plainly instead of
+    # letting the simulation fail with a bare custom error.
+    if has_voted_this_epoch(token_id, now):
+        closes = epoch_vote_end(now)
+        raise AlreadyVotedThisEpoch(
+            f"veMEZO #{token_id} already voted in this epoch"
+            + (f"; the next one opens after {closes}" if closes else "")
+        )
+
     account = _account(w3)
     fn = _contract(w3).functions.vote(int(token_id), [target], [int(weight)])
     result = _send(w3, account, fn, gas=1_200_000)
@@ -327,6 +358,10 @@ def vote_and_poke(
 TARGET_GAUGE = os.getenv("MEZO_TARGET_GAUGE_ADDRESS", "").strip()
 
 _default_gauge_cache: Optional[str] = None
+_default_gauge_checked_at: float = 0.0
+# Long enough that a polled dashboard doesn't rescan; short enough to pick up a new
+# gauge within an epoch.
+_DISCOVERY_TTL_SECONDS = 300
 
 
 def default_gauge(refresh: bool = False) -> Optional[str]:
@@ -346,12 +381,32 @@ def default_gauge(refresh: bool = False) -> Optional[str]:
             return target
         print(f"MEZO_TARGET_GAUGE_ADDRESS {target} is not a live gauge; discovering instead")
 
-    if _default_gauge_cache and not refresh:
+    global _default_gauge_checked_at
+
+    # Cache misses as well as hits: discovery walks ~30 log windows, and the dashboard
+    # asks on every refresh. Without this, "no gauges found" re-scans on each poll.
+    fresh = (time.time() - _default_gauge_checked_at) < _DISCOVERY_TTL_SECONDS
+    if fresh and not refresh:
         return _default_gauge_cache
 
     discovered = discover_gauges(limit=1)
     _default_gauge_cache = discovered[0] if discovered else None
+    _default_gauge_checked_at = time.time()
     return _default_gauge_cache
+
+
+def gauge_label(gauge: Optional[str]) -> Optional[str]:
+    """
+    Display name for a gauge, with no chain read.
+
+    These are per-veBTC boost gauges and carry no on-chain name, so the label is
+    derived from the address. Kept RPC-free because the dashboard names one gauge per
+    vote row and is polled every few seconds.
+    """
+    if not gauge:
+        return None
+    target = Web3.to_checksum_address(gauge)
+    return f"veBTC boost gauge {target[:6]}…{target[-4:]}"
 
 
 def gauge_summary(gauge: Optional[str]) -> dict[str, Any]:
@@ -367,7 +422,6 @@ def gauge_summary(gauge: Optional[str]) -> dict[str, Any]:
         print(f"gauge_summary weight failed for {target}: {e}")
     return {
         "gauge_address": target,
-        # These are per-veBTC boost gauges; they carry no on-chain name to read.
-        "gauge_name": f"veBTC boost gauge {target[:6]}…{target[-4:]}",
+        "gauge_name": gauge_label(target),
         "gauge_weight": weight,
     }
