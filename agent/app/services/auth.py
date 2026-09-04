@@ -75,6 +75,11 @@ class Challenge:
 # to the others and sign-in fails.
 _pending: dict[str, Challenge] = {}
 
+# /auth/nonce needs no credentials and an address is just 20 random bytes, so without
+# a ceiling a caller can mint entries until the process is killed. Expired challenges
+# are swept on every issue, and the cap bounds the worst case regardless.
+MAX_PENDING_CHALLENGES = int(os.getenv("AUTH_MAX_PENDING_CHALLENGES", "10000"))
+
 
 def build_message(address: str, nonce: str, issued_at: int, expires_at: int) -> str:
     """
@@ -99,6 +104,12 @@ def build_message(address: str, nonce: str, issued_at: int, expires_at: int) -> 
 def create_challenge(address: str) -> Challenge:
     """Issue a single-use challenge for this address."""
     checksum = _require_address(address)
+    purge_expired()
+    if len(_pending) >= MAX_PENDING_CHALLENGES:
+        # Drop the oldest rather than refuse: a full table would otherwise let an
+        # attacker lock every legitimate user out of signing in.
+        oldest = min(_pending, key=lambda k: _pending[k].issued_at)
+        _pending.pop(oldest, None)
     now = int(time.time())
     nonce = secrets.token_hex(16)
     challenge = Challenge(

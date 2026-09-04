@@ -256,3 +256,74 @@ def test_require_auth_closes_the_body_address_fallback(monkeypatch):
         "/agent/execute_delegated", json={"user_address": BOB.address}
     )
     assert res.status_code == 401
+
+
+# ---- audit regressions --------------------------------------------------------
+
+
+def test_an_invalid_token_is_an_error_not_anonymous():
+    """
+    Treating a bad token as anonymous served the operator's positions to a user whose
+    session had lapsed, with nothing telling the client to sign in again.
+    """
+    res = client.get("/agent/dashboard", headers=_bearer("clearly-not-a-token"))
+    assert res.status_code == 401
+
+
+def test_an_expired_session_does_not_silently_show_operator_positions(monkeypatch):
+    monkeypatch.setattr(auth, "SESSION_TTL_SECONDS", -1)
+    stale = auth.issue_token(ALICE.address)
+    assert client.get("/agent/dashboard", headers=_bearer(stale)).status_code == 401
+
+
+def test_expired_challenges_are_swept_as_new_ones_are_issued(monkeypatch):
+    """
+    /auth/nonce needs no credentials and an address is 20 random bytes, so an
+    unswept store is a memory-exhaustion vector.
+    """
+    monkeypatch.setattr(auth, "NONCE_TTL_SECONDS", -1)
+    for i in range(5):
+        auth.create_challenge("0x" + f"{i:040x}")
+    assert auth.pending_count() <= 1
+
+
+def test_pending_challenges_are_capped(monkeypatch):
+    monkeypatch.setattr(auth, "MAX_PENDING_CHALLENGES", 3)
+    for i in range(10):
+        auth.create_challenge("0x" + f"{i:040x}")
+    assert auth.pending_count() <= 3
+
+
+def test_a_full_challenge_table_still_lets_someone_sign_in(monkeypatch):
+    """Evicting the oldest, rather than refusing, keeps an attacker from locking
+    everyone out of sign-in."""
+    monkeypatch.setattr(auth, "MAX_PENDING_CHALLENGES", 2)
+    for i in range(5):
+        auth.create_challenge("0x" + f"{i:040x}")
+    challenge = auth.create_challenge(ALICE.address)
+    user = auth.verify_signature(ALICE.address, _sign(ALICE, challenge.message))
+    assert user["address"] == ALICE.address.lower()
+
+
+def test_a_raced_first_sign_in_does_not_fail(monkeypatch):
+    """
+    Two tabs signing in at once both find no row, both insert, and one hits a duplicate
+    key. A valid signature must not 500 because of that.
+    """
+    from sqlalchemy.exc import IntegrityError
+
+    BaseSession = users.Session
+    commits = {"n": 0}
+
+    class _LosesTheRaceOnce(BaseSession):
+        def commit(self):
+            commits["n"] += 1
+            super().commit()
+            if commits["n"] == 1:
+                # The other tab's insert landed first; ours comes back a duplicate.
+                raise IntegrityError("duplicate key", None, Exception("race"))
+
+    monkeypatch.setattr(users, "Session", _LosesTheRaceOnce)
+    user = users.upsert_on_sign_in(ALICE.address)
+    assert user["address"] == ALICE.address.lower()
+    assert commits["n"] == 2, "the retry should have run"

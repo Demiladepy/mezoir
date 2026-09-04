@@ -270,14 +270,17 @@ def current_user(authorization: str | None = Header(default=None)) -> str:
 
 
 def optional_user(authorization: str | None = Header(default=None)) -> str | None:
-    """Signed-in address when there is one, else None. For endpoints that still
-    serve anonymous callers during the migration."""
+    """
+    Signed-in address when there is one, else None. For endpoints that still serve
+    anonymous callers during the migration.
+
+    A *missing* header is anonymous; a header that is present but invalid is an error.
+    Treating an expired token as anonymous would quietly serve the operator's positions
+    to a user whose session lapsed, and never tell the client to sign in again.
+    """
     if not authorization:
         return None
-    try:
-        return current_user(authorization)
-    except HTTPException:
-        return None
+    return current_user(authorization)
 
 
 REQUIRE_AUTH = os.getenv("REQUIRE_AUTH", "").strip().lower() in {"1", "true", "yes"}
@@ -350,8 +353,11 @@ async def get_dashboard(
     address: str | None = None, signed_in: str | None = Depends(optional_user)
 ):
     """
-    Live positions. Pass `address` (the connected wallet) to see that wallet's
-    positions; omit it to see the agent operator's.
+    Live positions.
+
+    A signed-in caller always sees their own positions and `address` is ignored, so
+    one account cannot read another's. Anonymously, `address` selects the wallet and
+    omitting it falls back to the agent operator's.
     """
     if address is not None and accounts.normalize(address) is None:
         raise HTTPException(status_code=400, detail=f"invalid address: {address}")

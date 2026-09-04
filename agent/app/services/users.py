@@ -20,6 +20,7 @@ import os
 from datetime import datetime, timezone
 from typing import Any, Optional
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy import (
     Boolean,
     DateTime,
@@ -116,22 +117,34 @@ def upsert_on_sign_in(address: str) -> dict[str, Any]:
     """
     key = normalize(address)
     now = _now()
-    with Session(engine()) as session:
-        user = session.get(User, key)
-        if user is None:
-            user = User(
-                address=key,
-                created_at=now,
-                last_seen_at=now,
-                sign_in_count=1,
-                disabled=False,
-            )
-            session.add(user)
-        else:
-            user.last_seen_at = now
-            user.sign_in_count = (user.sign_in_count or 0) + 1
-        session.commit()
-        return user.to_dict()
+    for attempt in (1, 2):
+        with Session(engine()) as session:
+            user = session.get(User, key)
+            if user is None:
+                session.add(
+                    User(
+                        address=key,
+                        created_at=now,
+                        last_seen_at=now,
+                        sign_in_count=1,
+                        disabled=False,
+                    )
+                )
+            else:
+                user.last_seen_at = now
+                user.sign_in_count = (user.sign_in_count or 0) + 1
+            try:
+                session.commit()
+            except IntegrityError:
+                # Two first sign-ins for one address raced -- two tabs, or a
+                # double-click. The row now exists, so re-read and count it rather
+                # than failing a sign-in whose signature was perfectly valid.
+                session.rollback()
+                if attempt == 1:
+                    continue
+                raise
+            return session.get(User, key).to_dict()
+    raise RuntimeError("unreachable")
 
 
 def touch(address: str) -> None:
