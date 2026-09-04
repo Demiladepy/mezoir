@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from typing import TypedDict
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from langgraph.graph import END, StateGraph
@@ -14,11 +14,13 @@ from pydantic import BaseModel, Field
 
 from app.services import (
     accounts,
+    auth,
     goldsky,
     network,
     strategy,
     transactions,
     vebtc,
+    users,
     vemezo,
     voter,
 )
@@ -230,16 +232,133 @@ def lock_info_mezo_endpoint(token_id: int):
     return vemezo.get_lock_info_mezo(token_id)
 
 
+# ---- Authentication ----------------------------------------------------------
+#
+# Mezoir had one identity until now -- the shared operator wallet -- and served its
+# positions to whoever loaded the page. Sign-in makes every request answerable to a
+# user. Wallets sign a challenge; there are no passwords to store or leak.
+
+
+class NonceRequest(BaseModel):
+    address: str = Field(..., min_length=1)
+
+
+class VerifyRequest(BaseModel):
+    address: str = Field(..., min_length=1)
+    signature: str = Field(..., min_length=1)
+
+
+class DisplayNameRequest(BaseModel):
+    display_name: str | None = Field(default=None, max_length=64)
+
+
+def current_user(authorization: str | None = Header(default=None)) -> str:
+    """
+    The signed-in address, or 401.
+
+    Use as a dependency on anything that acts for a user. Reading the address from a
+    verified token rather than the request body is the whole point: a body field is a
+    claim, a token is proof.
+    """
+    if not authorization or not authorization.lower().startswith("bearer "):
+        raise HTTPException(status_code=401, detail="sign in to continue")
+    token = authorization.split(" ", 1)[1].strip()
+    try:
+        return auth.read_token(token)
+    except auth.AuthError as e:
+        raise HTTPException(status_code=401, detail=str(e)) from e
+
+
+def optional_user(authorization: str | None = Header(default=None)) -> str | None:
+    """Signed-in address when there is one, else None. For endpoints that still
+    serve anonymous callers during the migration."""
+    if not authorization:
+        return None
+    try:
+        return current_user(authorization)
+    except HTTPException:
+        return None
+
+
+REQUIRE_AUTH = os.getenv("REQUIRE_AUTH", "").strip().lower() in {"1", "true", "yes"}
+
+
+def resolve_caller(signed_in: str | None, claimed: str | None) -> str | None:
+    """
+    Which address a request acts for.
+
+    A verified token beats anything in the body: the body is a claim the caller typed,
+    the token is proof they hold the key. While REQUIRE_AUTH is off the claim is still
+    honoured so the existing UI keeps working; turning it on makes sign-in mandatory.
+    """
+    if signed_in:
+        return signed_in
+    if REQUIRE_AUTH:
+        raise HTTPException(status_code=401, detail="sign in to continue")
+    return claimed
+
+
+
+@app.post("/auth/nonce")
+def auth_nonce(body: NonceRequest):
+    """Issue a challenge for this wallet to sign."""
+    try:
+        challenge = auth.create_challenge(body.address)
+    except auth.AuthError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    return {
+        "address": challenge.address,
+        "nonce": challenge.nonce,
+        "message": challenge.message,
+        "expires_at": challenge.expires_at,
+    }
+
+
+@app.post("/auth/verify")
+def auth_verify(body: VerifyRequest):
+    """Exchange a signed challenge for a session token."""
+    try:
+        user = auth.verify_signature(body.address, body.signature)
+        token = auth.issue_token(body.address)
+    except auth.AuthError as e:
+        raise HTTPException(status_code=401, detail=str(e)) from e
+    return {
+        "token": token,
+        "expires_in": auth.SESSION_TTL_SECONDS,
+        "user": user,
+    }
+
+
+@app.get("/auth/me")
+def auth_me(address: str = Depends(current_user)):
+    user = users.get_user(address)
+    if user is None:
+        raise HTTPException(status_code=404, detail="no such account")
+    return user
+
+
+@app.patch("/auth/me")
+def auth_update_me(body: DisplayNameRequest, address: str = Depends(current_user)):
+    updated = users.set_display_name(address, body.display_name)
+    if updated is None:
+        raise HTTPException(status_code=404, detail="no such account")
+    return updated
+
+
 @app.get("/agent/dashboard")
-async def get_dashboard(address: str | None = None):
+async def get_dashboard(
+    address: str | None = None, signed_in: str | None = Depends(optional_user)
+):
     """
     Live positions. Pass `address` (the connected wallet) to see that wallet's
     positions; omit it to see the agent operator's.
     """
     if address is not None and accounts.normalize(address) is None:
         raise HTTPException(status_code=400, detail=f"invalid address: {address}")
+    # A signed-in user sees their own positions, never whichever address was asked for.
+    subject = signed_in or address
     try:
-        return await _build_dashboard(address)
+        return await _build_dashboard(subject)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e)) from e
 
@@ -305,7 +424,9 @@ async def _build_dashboard(owner_address: str | None = None) -> dict:
 
 
 @app.post("/agent/plan")
-async def plan_endpoint(body: ExecuteRequest):
+async def plan_endpoint(
+    body: ExecuteRequest, signed_in: str | None = Depends(optional_user)
+):
     """
     v0.2 user-owned path: decide what to do and return unsigned transactions for the
     user's own wallet to sign. Touches no keys and sends nothing on-chain.
@@ -317,6 +438,8 @@ async def plan_endpoint(body: ExecuteRequest):
         raise HTTPException(
             status_code=400, detail=f"invalid address: {body.user_address}"
         )
+    # Plan for whoever is signed in; the body address is only a fallback.
+    body.user_address = resolve_caller(signed_in, body.user_address)
 
     parsed = await asyncio.to_thread(parse_intent_llm, body.intent)
     snapshot = await asyncio.to_thread(vebtc.read_chain_snapshot, body.user_address)
@@ -359,7 +482,9 @@ _last_delegated_vote: dict[str, float] = {}
 
 
 @app.post("/agent/execute_delegated")
-async def execute_delegated_endpoint(body: DelegatedVoteRequest):
+async def execute_delegated_endpoint(
+    body: DelegatedVoteRequest, signed_in: str | None = Depends(optional_user)
+):
     """
     Cast the gauge vote the plan promised, on a position the user owns.
 
@@ -368,7 +493,9 @@ async def execute_delegated_endpoint(body: DelegatedVoteRequest):
     delegated manager. The position never leaves the user's wallet — the agent
     cannot withdraw or transfer it.
     """
-    user_address = accounts.normalize(body.user_address)
+    user_address = accounts.normalize(
+        resolve_caller(signed_in, body.user_address)
+    )
     if user_address is None:
         raise HTTPException(
             status_code=400, detail=f"invalid address: {body.user_address}"

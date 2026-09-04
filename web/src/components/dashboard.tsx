@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useAccount } from "wagmi";
 import { AGENT_URL } from "@/lib/agent-url";
+import { authHeaders } from "@/lib/auth";
 import { EXPLORER_BASE } from "@/lib/network";
 
 const EXPLORER = EXPLORER_BASE;
@@ -365,7 +366,9 @@ export function Dashboard() {
     let cancelled = false;
     const fetchData = async () => {
       try {
-        const res = await fetch(url);
+        // When signed in the agent scopes to the token's address and ignores
+        // the query param, so one user cannot request another's positions.
+        const res = await fetch(url, { headers: authHeaders() });
         if (!res.ok) throw new Error(`${res.status}`);
         const json = (await res.json()) as DashboardData;
         if (cancelled) return;

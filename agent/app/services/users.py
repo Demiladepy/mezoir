@@ -1,0 +1,225 @@
+"""
+User accounts.
+
+Until now Mezoir had exactly one identity — the shared operator wallet — and every read
+was scoped to it, so the dashboard showed one wallet's positions to whoever loaded the
+page. This is the store that makes "which user is this?" answerable.
+
+A user *is* a wallet address. There are no passwords: the address is the primary key,
+proven by signature (see `auth.py`). Addresses are stored lowercase because checksum
+casing is presentational — the same wallet must never be able to create two accounts by
+varying case.
+
+`DATABASE_URL` picks the backend and defaults to a local SQLite file, so Postgres in
+production is a config flip rather than a code change. On a container with an ephemeral
+filesystem the SQLite default will lose accounts on redeploy, which `configured_backend`
+exists to let the caller warn about.
+"""
+
+import os
+from datetime import datetime, timezone
+from typing import Any, Optional
+
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    Integer,
+    String,
+    create_engine,
+    func,
+    select,
+)
+from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
+
+DATABASE_URL = os.getenv("DATABASE_URL", "").strip() or "sqlite:///./mezoir.db"
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    address: Mapped[str] = mapped_column(String(42), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # Sign-in count is the one usage number that needs no analytics vendor, and the
+    # product currently has no way at all to answer "how many people used this".
+    sign_in_count: Mapped[int] = mapped_column(Integer, default=0)
+    display_name: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    # Disabled users keep their history and positions; they just cannot obtain a
+    # session. Deleting a row would not remove anything on-chain anyway.
+    disabled: Mapped[bool] = mapped_column(Boolean, default=False)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "address": self.address,
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+            "last_seen_at": (
+                self.last_seen_at.isoformat() if self.last_seen_at else None
+            ),
+            "sign_in_count": self.sign_in_count,
+            "display_name": self.display_name,
+            "disabled": self.disabled,
+        }
+
+
+_engine = None
+
+
+def engine():
+    global _engine
+    if _engine is None:
+        kwargs: dict[str, Any] = {"future": True}
+        if DATABASE_URL.startswith("sqlite"):
+            # FastAPI serves requests on a threadpool; the default SQLite connection
+            # refuses use from another thread.
+            kwargs["connect_args"] = {"check_same_thread": False}
+        _engine = create_engine(DATABASE_URL, **kwargs)
+        Base.metadata.create_all(_engine)
+    return _engine
+
+
+def configured_backend() -> str:
+    """`sqlite` or `postgresql` etc., for a startup warning about durability."""
+    return DATABASE_URL.split(":", 1)[0].split("+", 1)[0]
+
+
+def normalize(address: str) -> str:
+    """
+    Storage form of an address: lowercase.
+
+    Checksum casing is presentational. Storing it as given would let the same wallet
+    hold two accounts depending on how the client happened to format it.
+    """
+    return address.strip().lower()
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def get_user(address: str) -> Optional[dict[str, Any]]:
+    key = normalize(address)
+    with Session(engine()) as session:
+        user = session.get(User, key)
+        return user.to_dict() if user else None
+
+
+def upsert_on_sign_in(address: str) -> dict[str, Any]:
+    """
+    Record a successful sign-in, creating the account on first sight.
+
+    Called only after a signature has been verified — this function trusts its caller
+    about identity and does no verification of its own.
+    """
+    key = normalize(address)
+    now = _now()
+    with Session(engine()) as session:
+        user = session.get(User, key)
+        if user is None:
+            user = User(
+                address=key,
+                created_at=now,
+                last_seen_at=now,
+                sign_in_count=1,
+                disabled=False,
+            )
+            session.add(user)
+        else:
+            user.last_seen_at = now
+            user.sign_in_count = (user.sign_in_count or 0) + 1
+        session.commit()
+        return user.to_dict()
+
+
+def touch(address: str) -> None:
+    """Update last_seen_at without counting another sign-in."""
+    key = normalize(address)
+    with Session(engine()) as session:
+        user = session.get(User, key)
+        if user is not None:
+            user.last_seen_at = _now()
+            session.commit()
+
+
+def is_disabled(address: str) -> bool:
+    user = get_user(address)
+    return bool(user and user["disabled"])
+
+
+def set_disabled(address: str, disabled: bool) -> Optional[dict[str, Any]]:
+    key = normalize(address)
+    with Session(engine()) as session:
+        user = session.get(User, key)
+        if user is None:
+            return None
+        user.disabled = disabled
+        session.commit()
+        return user.to_dict()
+
+
+def set_display_name(address: str, name: Optional[str]) -> Optional[dict[str, Any]]:
+    key = normalize(address)
+    with Session(engine()) as session:
+        user = session.get(User, key)
+        if user is None:
+            return None
+        user.display_name = (name or "").strip()[:64] or None
+        session.commit()
+        return user.to_dict()
+
+
+def list_users(limit: int = 50, offset: int = 0) -> list[dict[str, Any]]:
+    """Most recently active first."""
+    with Session(engine()) as session:
+        rows = session.scalars(
+            select(User)
+            .order_by(User.last_seen_at.desc())
+            .limit(max(1, min(limit, 200)))
+            .offset(max(0, offset))
+        ).all()
+        return [row.to_dict() for row in rows]
+
+
+def count_users() -> int:
+    with Session(engine()) as session:
+        return int(session.scalar(select(func.count()).select_from(User)) or 0)
+
+
+def stats() -> dict[str, Any]:
+    """
+    Headline usage. This is the first real answer Mezoir has to "how many people used
+    it" — every number to date came from one operator wallet.
+    """
+    with Session(engine()) as session:
+        total = int(session.scalar(select(func.count()).select_from(User)) or 0)
+        disabled = int(
+            session.scalar(
+                select(func.count()).select_from(User).where(User.disabled.is_(True))
+            )
+            or 0
+        )
+        sign_ins = int(session.scalar(select(func.sum(User.sign_in_count))) or 0)
+        returning = int(
+            session.scalar(
+                select(func.count())
+                .select_from(User)
+                .where(User.sign_in_count > 1)
+            )
+            or 0
+        )
+    return {
+        "total_users": total,
+        "disabled_users": disabled,
+        "total_sign_ins": sign_ins,
+        "returning_users": returning,
+        "backend": configured_backend(),
+    }
+
+
+def reset_for_tests() -> None:
+    """Drop and recreate every table. Only for tests."""
+    Base.metadata.drop_all(engine())
+    Base.metadata.create_all(engine())

@@ -7,3 +7,6 @@ python-dotenv
 web3==7.15.0
 requests>=2.31,<3
 anthropic>=0.39
+# Auth + user accounts
+sqlalchemy>=2.0,<3
+pyjwt>=2.8,<3

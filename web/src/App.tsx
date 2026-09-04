@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 
 import { Dashboard } from "@/components/dashboard";
+import { SignInPanel } from "@/components/sign-in";
 import { Footer } from "@/components/footer";
 import { Header } from "@/components/header";
 import { Reveal } from "@/components/motion";
@@ -26,6 +27,11 @@ function usePathname() {
 function HomePage() {
   return (
     <main className="relative mx-auto w-full max-w-7xl space-y-10 px-6 pb-16 pt-8 lg:space-y-14 lg:px-12 lg:pt-10">
+      <Reveal delay={40}>
+        <div className="mezo-card px-8 py-5">
+          <SignInPanel />
+        </div>
+      </Reveal>
       <Reveal delay={60}>
         <Dashboard />
       </Reveal>
