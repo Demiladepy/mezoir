@@ -12,7 +12,7 @@ from web3 import Web3
 
 from app.services import locks
 from app.services import network
-from app.services.w3_poa import make_http_web3
+from app.services.w3_poa import make_http_web3, wait_for_success
 
 load_dotenv()
 
@@ -113,7 +113,7 @@ def lock_mezo(amount_mezo: float, duration_days: int) -> dict:
     )
     signed_approve = account.sign_transaction(approve_tx)
     approve_hash = w3.eth.send_raw_transaction(signed_approve.raw_transaction)
-    w3.eth.wait_for_transaction_receipt(approve_hash, timeout=120)
+    wait_for_success(w3, approve_hash, timeout=120)
 
     tx = contract.functions.createLock(value_wei, duration_seconds).build_transaction({
         "from": account.address,
@@ -125,7 +125,7 @@ def lock_mezo(amount_mezo: float, duration_days: int) -> dict:
 
     signed = account.sign_transaction(tx)
     tx_hash = w3.eth.send_raw_transaction(signed.raw_transaction)
-    receipt = w3.eth.wait_for_transaction_receipt(tx_hash, timeout=120)
+    receipt = wait_for_success(w3, tx_hash, timeout=120)
 
     token_id = None
     try:
@@ -166,7 +166,7 @@ def set_allowed_manager_mezo(manager_address: str) -> dict:
 
     signed = account.sign_transaction(tx)
     tx_hash = w3.eth.send_raw_transaction(signed.raw_transaction)
-    receipt = w3.eth.wait_for_transaction_receipt(tx_hash, timeout=120)
+    receipt = wait_for_success(w3, tx_hash, timeout=120)
     return {"tx_hash": tx_hash.hex(), "block_number": receipt["blockNumber"]}
 
 
@@ -303,7 +303,7 @@ def extend_unlock_mezo(token_id: int, new_unlock_time: int) -> dict:
         )
         signed = account.sign_transaction(tx)
         tx_hash = w3.eth.send_raw_transaction(signed.raw_transaction)
-        receipt = w3.eth.wait_for_transaction_receipt(tx_hash, timeout=120)
+        receipt = wait_for_success(w3, tx_hash, timeout=120)
         return {"tx_hash": tx_hash.hex(), "block_number": receipt["blockNumber"]}
     except RuntimeError:
         raise

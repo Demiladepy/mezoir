@@ -6,7 +6,7 @@ from dotenv import load_dotenv
 from web3 import Web3
 
 from app.services import network
-from app.services.w3_poa import make_http_web3
+from app.services.w3_poa import make_http_web3, wait_for_success
 
 load_dotenv()
 
@@ -50,7 +50,7 @@ def cast_vote(token_id: int, weight: int) -> dict:
     )
     signed = account.sign_transaction(tx)
     tx_hash = w3.eth.send_raw_transaction(signed.raw_transaction)
-    receipt = w3.eth.wait_for_transaction_receipt(tx_hash, timeout=120)
+    receipt = wait_for_success(w3, tx_hash, timeout=120)
     return {"tx_hash": tx_hash.hex(), "block_number": receipt["blockNumber"]}
 
 
