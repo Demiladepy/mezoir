@@ -43,3 +43,14 @@ def mezo_lock_duration_seconds(block_timestamp: int, duration_days: int) -> int:
 def effective_days(duration_seconds: int) -> float:
     """What the chain will actually honour, for UI copy."""
     return duration_seconds / 86400
+
+
+def week_start(timestamp: int) -> int:
+    """
+    Start of the epoch containing `timestamp` — Thursday 00:00 UTC, since the Unix
+    epoch itself began on a Thursday and `WEEK` divides cleanly from there.
+
+    Mezo Earn's voting epochs use the same boundary the locks snap to, so the Voter
+    logic asks this rather than keeping a second, drifting definition of "this week".
+    """
+    return (int(timestamp) // WEEK) * WEEK

@@ -14,13 +14,13 @@ from pydantic import BaseModel, Field
 
 from app.services import (
     accounts,
-    gauge,
     goldsky,
     network,
     strategy,
     transactions,
     vebtc,
     vemezo,
+    voter,
 )
 from app.services.context import build_action_context
 from app.services.intent import parse_intent_llm
@@ -255,8 +255,8 @@ async def _build_dashboard(owner_address: str | None = None) -> dict:
         try:
             dash = await asyncio.to_thread(goldsky.try_dashboard_from_subgraph, operator)
             if dash is not None:
-                gauge_state = await asyncio.to_thread(gauge.get_gauge_state)
-                dash["gauge_total_votes_wei"] = str(gauge_state.get("total_votes", 0))
+                gauge_state = await asyncio.to_thread(voter.get_voter_state)
+                dash["gauge_total_votes_wei"] = str(gauge_state.get("total_weight") or 0)
                 for v in dash["active_votes"]:
                     v["gauge_name"] = gauge_state.get("gauge_name")
                 dash["is_operator"] = accounts.is_operator(operator)
@@ -267,7 +267,7 @@ async def _build_dashboard(owner_address: str | None = None) -> dict:
 
     print("dashboard via rpc fallback")
     snapshot = await asyncio.to_thread(vebtc.read_chain_snapshot, operator or None)
-    gauge_state = await asyncio.to_thread(gauge.get_gauge_state)
+    gauge_state = await asyncio.to_thread(voter.get_voter_state)
 
     operator_votes: list[dict] = []
     mezo_count = snapshot.get("mezo_position_count", 0) or 0
@@ -275,13 +275,18 @@ async def _build_dashboard(owner_address: str | None = None) -> dict:
         newest_id = snapshot.get("mezo_newest_token_id")
         if newest_id is not None:
             try:
-                vote_weight = await asyncio.to_thread(gauge.get_vote_for_token, int(newest_id))
+                # usedWeights covers every gauge this position backs, so the panel
+                # reports a real vote without needing to know which gauge it went to.
+                vote_weight = await asyncio.to_thread(voter.used_weight, int(newest_id))
                 if vote_weight > 0:
+                    target = await asyncio.to_thread(voter.default_gauge)
                     operator_votes.append(
                         {
                             "token_id": int(newest_id),
                             "weight_wei": str(vote_weight),
-                            "gauge_name": gauge_state.get("gauge_name"),
+                            "gauge_name": (
+                                await asyncio.to_thread(voter.gauge_summary, target)
+                            ).get("gauge_name"),
                         }
                     )
             except Exception:
@@ -293,7 +298,7 @@ async def _build_dashboard(owner_address: str | None = None) -> dict:
         "mezo_positions": snapshot.get("mezo_position_count", 0),
         "mezo_total_locked": snapshot.get("mezo_total_locked", 0),
         "active_votes": operator_votes,
-        "gauge_total_votes_wei": str(gauge_state.get("total_votes", 0)),
+        "gauge_total_votes_wei": str(gauge_state.get("total_weight") or 0),
         "operator_address": snapshot.get("operator_address"),
         "block_number": snapshot.get("block_number"),
         "is_operator": snapshot.get("is_operator", True),
@@ -410,16 +415,25 @@ async def execute_delegated_endpoint(body: DelegatedVoteRequest):
     _last_delegated_vote[user_address] = now
 
     weight = int(body.weight_wei or strategy.DEFAULT_VOTE_WEIGHT_WEI)
+    target = await asyncio.to_thread(voter.default_gauge)
+    if not target:
+        raise HTTPException(
+            status_code=503,
+            detail="no live gauge available to vote for; set MEZO_TARGET_GAUGE_ADDRESS",
+        )
     try:
-        details = await asyncio.to_thread(gauge.cast_vote, token_id, weight)
+        details = await asyncio.to_thread(voter.vote_and_poke, token_id, target, weight)
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"vote failed: {e}") from e
 
-    gauge_state = await asyncio.to_thread(gauge.get_gauge_state)
+    summary = await asyncio.to_thread(voter.gauge_summary, target)
     return {
         "token_id": token_id,
         "weight_wei": str(weight),
-        "gauge_name": gauge_state.get("gauge_name"),
+        "gauge_name": summary.get("gauge_name"),
+        "gauge_address": summary.get("gauge_address"),
+        "poke_tx_hash": details.get("poke_tx_hash"),
+        "poke_error": details.get("poke_error"),
         "tx_hash": details["tx_hash"],
         "block_number": details.get("block_number"),
         "explorer_url": _explorer_tx_url(details["tx_hash"]),
@@ -486,9 +500,11 @@ def execute_endpoint(body: ExecuteRequest):
                     if last_mezo_token_id is None:
                         continue
                     p["token_id"] = last_mezo_token_id
-                details = gauge.cast_vote(int(p["token_id"]), int(p["weight"]))
-                gauge_state = gauge.get_gauge_state()
-                details["gauge_name"] = gauge_state.get("gauge_name", "MUSD/BTC LP")
+                target = voter.default_gauge()
+                if not target:
+                    raise RuntimeError("no live gauge available to vote for")
+                details = voter.vote_and_poke(int(p["token_id"]), target, int(p["weight"]))
+                details["gauge_name"] = voter.gauge_summary(target).get("gauge_name")
                 details["token_id"] = int(p["token_id"])
                 details["weight"] = int(p["weight"])
             elif atype == "set_allowed_manager":
@@ -827,9 +843,15 @@ async def execute_stream_endpoint(
                         }
                     )
                     await asyncio.sleep(0)
-                    details = await asyncio.to_thread(gauge.cast_vote, int(p["token_id"]), int(p["weight"]))
-                    gauge_state = await asyncio.to_thread(gauge.get_gauge_state)
-                    details["gauge_name"] = gauge_state.get("gauge_name", "MUSD/BTC LP")
+                    target = await asyncio.to_thread(voter.default_gauge)
+                    if not target:
+                        raise RuntimeError("no live gauge available to vote for")
+                    details = await asyncio.to_thread(
+                        voter.vote_and_poke, int(p["token_id"]), target, int(p["weight"])
+                    )
+                    details["gauge_name"] = (
+                        await asyncio.to_thread(voter.gauge_summary, target)
+                    ).get("gauge_name")
                     details["token_id"] = int(p["token_id"])
                     details["weight"] = int(p["weight"])
                     yield _sse(

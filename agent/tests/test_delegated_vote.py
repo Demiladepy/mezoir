@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 
 from app import main
 from app.main import app
-from app.services import gauge, strategy, vemezo
+from app.services import strategy, vemezo, voter
 from conftest import USER
 
 OTHER = "0x00000000000000000000000000000000000000ff"
@@ -27,18 +27,24 @@ def client():
     main._last_delegated_vote.clear()
 
 
+GAUGE = "0xE32939daEd7142ddFF0e13535F8A64eC362b14f3"
+
+
 @pytest.fixture
 def votes(monkeypatch):
     """Record vote calls instead of broadcasting them."""
     calls: list[tuple[int, int]] = []
 
-    def fake_vote(token_id, weight):
+    def fake_vote(token_id, gauge_address, weight=voter.FULL_WEIGHT):
         calls.append((int(token_id), int(weight)))
-        return dict(VOTE_RECEIPT)
+        return dict(VOTE_RECEIPT, poke_tx_hash="0xpoke", poke_error=None)
 
-    monkeypatch.setattr(gauge, "cast_vote", fake_vote)
+    monkeypatch.setattr(voter, "vote_and_poke", fake_vote)
+    monkeypatch.setattr(voter, "default_gauge", lambda: GAUGE)
     monkeypatch.setattr(
-        gauge, "get_gauge_state", lambda: {"gauge_name": "MUSD/BTC LP", "total_votes": 0}
+        voter,
+        "gauge_summary",
+        lambda g: {"gauge_address": g, "gauge_name": "MUSD/BTC LP", "gauge_weight": 0},
     )
     return calls
 
@@ -150,7 +156,7 @@ def test_a_failed_vote_still_holds_the_cooldown(client, votes, monkeypatch):
     def boom(*_a, **_k):
         raise RuntimeError("receipt timeout")
 
-    monkeypatch.setattr(gauge, "cast_vote", boom)
+    monkeypatch.setattr(voter, "vote_and_poke", boom)
     body = {"user_address": USER, "token_id": 9}
 
     assert client.post("/agent/execute_delegated", json=body).status_code == 502

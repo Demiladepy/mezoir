@@ -1,0 +1,373 @@
+"""
+The real Mezo Earn Voter — replaces MockGauge.
+
+Mezo Earn is a two-token ve(3,3) system. veBTC carries the base voting weight; veMEZO
+carries no governance power of its own and exists only to *boost* veBTC positions, up
+to 5x. Every veBTC NFT gets its own boost gauge, and veMEZO holders vote on those
+gauges. So a veMEZO position votes for a gauge address directly — there is no
+pool-to-gauge indirection on this Voter, and `gauges(address)` is deliberately absent
+from it (the separate veBTC Voter has one; this is not that contract).
+
+Two consequences the old MockGauge code got wrong:
+
+- A vote alone does nothing. The boosted weight only takes effect once the position is
+  **poked**, which is a second transaction. `vote_and_poke` is the honest unit of work.
+- Voting is epoch-scoped. Epochs run 7 days from Thursday 00:00 UTC — the same boundary
+  `locks.py` snaps lock durations to — and `lastVoted` decides whether a fresh vote is
+  even allowed this epoch.
+"""
+
+import json
+import os
+from pathlib import Path
+from typing import Any, Optional
+
+from dotenv import load_dotenv
+from web3 import Web3
+
+from app.services import network
+from app.services.w3_poa import make_http_web3, wait_for_success
+
+load_dotenv()
+
+_NETWORK = network.get_network()
+RPC_URL = _NETWORK.rpc_url
+CHAIN_ID = _NETWORK.chain_id
+
+# Discovered on-chain from veMEZO.voter(), not supplied by configuration: the veMEZO
+# Voter is whichever contract the veMEZO the agent locks into actually reports.
+VOTER_ADDRESS = os.getenv(
+    "MEZO_VOTER_ADDRESS", "0x21d7bDF5a5929AD179F8cA0c9014A0B62ae6Bfd1"
+)
+OPERATOR_PK = os.getenv("AGENT_OPERATOR_PRIVATE_KEY", "")
+
+ABI_PATH = Path(__file__).parent.parent / "abis" / "voter.json"
+with open(ABI_PATH) as f:
+    VOTER_ABI = json.load(f)
+
+# Full weight for a single-gauge vote. The Voter treats weights as relative shares, so
+# a lone entry gets the position's entire voting power whatever the number.
+FULL_WEIGHT = 10_000
+
+
+class NotAGauge(ValueError):
+    """The target is not a live gauge on this Voter."""
+
+
+def _w3() -> Web3:
+    return make_http_web3(RPC_URL)
+
+
+def _contract(w3: Web3):
+    return w3.eth.contract(
+        address=Web3.to_checksum_address(VOTER_ADDRESS), abi=VOTER_ABI
+    )
+
+
+def _account(w3: Web3):
+    if not OPERATOR_PK:
+        raise RuntimeError("AGENT_OPERATOR_PRIVATE_KEY is not set")
+    return w3.eth.account.from_key(OPERATOR_PK)
+
+
+# ---- Reads -------------------------------------------------------------------
+
+
+def is_gauge(address: str) -> bool:
+    """Whether the Voter recognises this address as a gauge at all."""
+    try:
+        w3 = _w3()
+        return bool(
+            _contract(w3).functions.isGauge(Web3.to_checksum_address(address)).call()
+        )
+    except Exception as e:
+        print(f"is_gauge({address}) failed: {e}")
+        return False
+
+
+def is_alive(address: str) -> bool:
+    """A killed gauge still reads as a gauge but must not be voted for."""
+    try:
+        w3 = _w3()
+        return bool(
+            _contract(w3).functions.isAlive(Web3.to_checksum_address(address)).call()
+        )
+    except Exception as e:
+        print(f"is_alive({address}) failed: {e}")
+        return False
+
+
+def votes_for(token_id: int, gauge: str) -> int:
+    """Weight this token currently has on this gauge."""
+    try:
+        w3 = _w3()
+        return int(
+            _contract(w3)
+            .functions.votes(int(token_id), Web3.to_checksum_address(gauge))
+            .call()
+        )
+    except Exception as e:
+        print(f"votes_for({token_id}, {gauge}) failed: {e}")
+        return 0
+
+
+def used_weight(token_id: int) -> int:
+    try:
+        w3 = _w3()
+        return int(_contract(w3).functions.usedWeights(int(token_id)).call())
+    except Exception as e:
+        print(f"used_weight({token_id}) failed: {e}")
+        return 0
+
+
+def last_voted(token_id: int) -> int:
+    try:
+        w3 = _w3()
+        return int(_contract(w3).functions.lastVoted(int(token_id)).call())
+    except Exception as e:
+        print(f"last_voted({token_id}) failed: {e}")
+        return 0
+
+
+def get_voter_state() -> dict[str, Any]:
+    """
+    Voter-wide snapshot. Per-field failures degrade to None rather than raising, so a
+    partially readable snapshot still reaches the UI.
+    """
+    state: dict[str, Any] = {
+        "voter_address": Web3.to_checksum_address(VOTER_ADDRESS),
+        "total_weight": None,
+        "gauge_count": None,
+        "ve_address": None,
+    }
+    try:
+        w3 = _w3()
+        c = _contract(w3)
+        for key, call in (
+            ("total_weight", c.functions.totalWeight()),
+            ("gauge_count", c.functions.length()),
+            ("ve_address", c.functions.ve()),
+        ):
+            try:
+                state[key] = call.call()
+            except Exception as e:
+                print(f"get_voter_state {key} failed: {e}")
+    except Exception as e:
+        print(f"get_voter_state failed: {e}")
+    return state
+
+
+def epoch_vote_end(timestamp: int) -> Optional[int]:
+    """When voting closes for the epoch containing `timestamp`."""
+    try:
+        w3 = _w3()
+        return int(_contract(w3).functions.epochVoteEnd(int(timestamp)).call())
+    except Exception as e:
+        print(f"epoch_vote_end({timestamp}) failed: {e}")
+        return None
+
+
+def has_voted_this_epoch(token_id: int, now: int) -> bool:
+    """
+    Whether this token already voted in the current epoch.
+
+    Derived from lastVoted against the same Thursday-00:00-UTC week boundary the locks
+    use, rather than assumed — voting twice in an epoch reverts on-chain.
+    """
+    from app.services import locks
+
+    voted_at = last_voted(token_id)
+    if voted_at <= 0:
+        return False
+    return locks.week_start(voted_at) == locks.week_start(now)
+
+
+def discover_gauges(limit: int = 25, lookback_blocks: int = 60_000) -> list[str]:
+    """
+    Live gauge addresses, newest activity first.
+
+    The usual enumeration getters (`pools(uint256)`, `gauges(address)`) revert on this
+    Voter, so gauges are harvested from recent `Voted` logs and then verified with
+    isGauge/isAlive. That yields gauges people are actually voting on, which is the set
+    worth considering anyway.
+    """
+    found: list[str] = []
+    try:
+        w3 = _w3()
+        c = _contract(w3)
+        latest = w3.eth.block_number
+        start = max(0, latest - lookback_blocks)
+        span = 2_000
+        seen: set[str] = set()
+        block = latest
+        while block > start and len(found) < limit:
+            frm = max(start, block - span)
+            try:
+                logs = c.events.Voted().get_logs(from_block=frm, to_block=block)
+            except Exception as e:
+                print(f"discover_gauges log window {frm}-{block} failed: {e}")
+                break
+            for entry in reversed(logs):
+                gauge = entry["args"].get("gauge")
+                if not gauge:
+                    continue
+                key = Web3.to_checksum_address(gauge)
+                if key in seen:
+                    continue
+                seen.add(key)
+                if is_alive(key):
+                    found.append(key)
+                    if len(found) >= limit:
+                        break
+            block = frm
+    except Exception as e:
+        print(f"discover_gauges failed: {e}")
+    return found
+
+
+# ---- Writes ------------------------------------------------------------------
+
+
+class PreflightFailed(RuntimeError):
+    """The call reverts when simulated, so broadcasting it would only burn gas."""
+
+
+def _preflight(fn, sender: str) -> None:
+    """
+    Simulate before broadcasting.
+
+    Not every position can vote — an expired lock reverts with a bare custom error and
+    consumes the whole gas limit. eth_call costs nothing and turns that into a message
+    the caller can act on.
+    """
+    try:
+        fn.call({"from": sender})
+    except Exception as e:
+        raise PreflightFailed(
+            f"simulation reverted, not broadcasting: {e}"
+        ) from e
+
+
+def _send(w3: Web3, account, fn, gas: int) -> dict[str, Any]:
+    _preflight(fn, account.address)
+    tx = fn.build_transaction(
+        {
+            "from": account.address,
+            "nonce": w3.eth.get_transaction_count(account.address),
+            "chainId": CHAIN_ID,
+            "gas": gas,
+            "gasPrice": w3.eth.gas_price,
+        }
+    )
+    signed = account.sign_transaction(tx)
+    tx_hash = w3.eth.send_raw_transaction(signed.raw_transaction)
+    receipt = wait_for_success(w3, tx_hash, timeout=180)
+    return {"tx_hash": tx_hash.hex(), "block_number": receipt["blockNumber"]}
+
+
+def vote(token_id: int, gauge: str, weight: int = FULL_WEIGHT) -> dict[str, Any]:
+    """
+    Cast this veMEZO position's weight at one veBTC boost gauge.
+
+    Refuses a target the Voter doesn't recognise or has killed: the chain would revert
+    anyway, and a clear message beats an opaque out-of-gas after the fee is spent.
+    """
+    target = Web3.to_checksum_address(gauge)
+    if not is_gauge(target):
+        raise NotAGauge(f"{target} is not a gauge on Voter {VOTER_ADDRESS}")
+    if not is_alive(target):
+        raise NotAGauge(f"gauge {target} has been killed and cannot receive votes")
+
+    w3 = _w3()
+    account = _account(w3)
+    fn = _contract(w3).functions.vote(int(token_id), [target], [int(weight)])
+    result = _send(w3, account, fn, gas=1_200_000)
+    result.update({"token_id": int(token_id), "gauge": target, "weight": int(weight)})
+    return result
+
+
+def poke(token_id: int) -> dict[str, Any]:
+    """
+    Refresh the position so a cast vote actually applies.
+
+    Without this the boost never takes effect, so it is part of voting rather than an
+    optimisation to add later.
+    """
+    w3 = _w3()
+    account = _account(w3)
+    fn = _contract(w3).functions.poke(int(token_id))
+    result = _send(w3, account, fn, gas=900_000)
+    result["token_id"] = int(token_id)
+    return result
+
+
+def vote_and_poke(
+    token_id: int, gauge: str, weight: int = FULL_WEIGHT
+) -> dict[str, Any]:
+    """
+    The honest unit of work: vote, then poke so the boost applies.
+
+    A failed poke is reported without discarding the vote — the vote is on-chain and
+    real, and poke can be retried by anyone.
+    """
+    voted = vote(token_id, gauge, weight)
+    out = dict(voted)
+    out["poke_tx_hash"] = None
+    out["poke_error"] = None
+    try:
+        out["poke_tx_hash"] = poke(token_id)["tx_hash"]
+    except Exception as e:
+        out["poke_error"] = str(e)
+        print(f"vote_and_poke: vote landed but poke failed for {token_id}: {e}")
+    return out
+
+
+# Explicit target wins; otherwise the agent picks a live gauge it can see. Set this
+# once the strategy layer knows which veBTC boost gauge a given user should back.
+TARGET_GAUGE = os.getenv("MEZO_TARGET_GAUGE_ADDRESS", "").strip()
+
+_default_gauge_cache: Optional[str] = None
+
+
+def default_gauge(refresh: bool = False) -> Optional[str]:
+    """
+    The gauge to vote for when the caller doesn't name one.
+
+    Prefers MEZO_TARGET_GAUGE_ADDRESS, and otherwise falls back to the most recently
+    active live gauge. The fallback is a stopgap: picking by recent activity is not a
+    strategy, and choosing *which* veBTC position to boost is the actual product
+    decision still to be made.
+    """
+    global _default_gauge_cache
+
+    if TARGET_GAUGE:
+        target = Web3.to_checksum_address(TARGET_GAUGE)
+        if is_gauge(target) and is_alive(target):
+            return target
+        print(f"MEZO_TARGET_GAUGE_ADDRESS {target} is not a live gauge; discovering instead")
+
+    if _default_gauge_cache and not refresh:
+        return _default_gauge_cache
+
+    discovered = discover_gauges(limit=1)
+    _default_gauge_cache = discovered[0] if discovered else None
+    return _default_gauge_cache
+
+
+def gauge_summary(gauge: Optional[str]) -> dict[str, Any]:
+    """Display fields for one gauge, for the UI's vote panel."""
+    if not gauge:
+        return {"gauge_address": None, "gauge_name": None, "gauge_weight": None}
+    target = Web3.to_checksum_address(gauge)
+    weight = None
+    try:
+        w3 = _w3()
+        weight = int(_contract(w3).functions.weights(target).call())
+    except Exception as e:
+        print(f"gauge_summary weight failed for {target}: {e}")
+    return {
+        "gauge_address": target,
+        # These are per-veBTC boost gauges; they carry no on-chain name to read.
+        "gauge_name": f"veBTC boost gauge {target[:6]}…{target[-4:]}",
+        "gauge_weight": weight,
+    }

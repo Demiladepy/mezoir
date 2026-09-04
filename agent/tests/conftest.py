@@ -1,3 +1,4 @@
+import pytest
 import os
 import sys
 from pathlib import Path
@@ -27,3 +28,20 @@ os.environ["AGENT_OPERATOR_ADDRESS"] = "0x" + "33" * 20
 
 OPERATOR = "0x" + "33" * 20
 USER = "0x" + "44" * 20
+
+
+@pytest.fixture(autouse=True)
+def _no_gauge_discovery(monkeypatch):
+    """
+    Keep gauge discovery off the network.
+
+    discover_gauges walks ~30 block windows per call. Against the unreachable test RPC
+    each window still costs connection attempts, which took the suite from 61s to over
+    8 minutes the moment the real Voter was wired in. Tests that care about discovery
+    stub it themselves; everything else gets "no gauges found", which callers already
+    have to handle.
+    """
+    from app.services import voter
+
+    monkeypatch.setattr(voter, "discover_gauges", lambda **kwargs: [])
+    monkeypatch.setattr(voter, "_default_gauge_cache", None)
