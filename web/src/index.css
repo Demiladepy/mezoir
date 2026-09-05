@@ -146,6 +146,15 @@
   }
 }
 
+@keyframes mezo-marquee {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}
+
 @layer utilities {
   .mezoir-enter {
     animation: mezoir-fade-up 0.75s cubic-bezier(0.22, 1, 0.36, 1) forwards;
@@ -171,6 +180,43 @@
 
   .mezo-cta-secondary {
     @apply rounded-full border border-[#e5e5e5] bg-white text-black transition-all duration-200 hover:border-[#d4d4d4] hover:bg-[#fafafa];
+  }
+
+  .mezo-marquee-track {
+    animation: mezo-marquee 32s linear infinite;
+  }
+
+  .mezo-marquee:hover .mezo-marquee-track {
+    animation-play-state: paused;
+  }
+
+  .mezo-marquee-row {
+    gap: 3.5rem;
+    padding-right: 3.5rem;
+  }
+
+  .partner-logo img {
+    filter: grayscale(1) opacity(0.55);
+    transition:
+      filter 0.3s ease,
+      transform 0.3s ease;
+  }
+
+  .partner-logo:hover img,
+  .partner-logo:focus-visible img {
+    filter: grayscale(0) opacity(1);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .mezo-marquee-track {
+      animation: none;
+      width: 100%;
+      justify-content: center;
+    }
+
+    .mezo-marquee-row:last-child {
+      display: none;
+    }
   }
 }
 
