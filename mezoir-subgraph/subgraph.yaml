@@ -53,7 +53,7 @@ dataSources:
     name: MockGauge
     network: mezo-testnet
     source:
-      address: "0x6E60CbCC649bD90b2390e9B13dC110d414dCbc40"
+      address: "0x95590f5616cD37a527Bc795B1a181c76A13b41DC"
       abi: MockGauge
       startBlock: 13000000
     mapping:
@@ -68,4 +68,24 @@ dataSources:
       eventHandlers:
         - event: Voted(indexed address,indexed uint256,uint256,uint256)
           handler: handleVoted
+      file: ./src/mapping.ts
+  - kind: ethereum
+    name: Voter
+    network: mezo-testnet
+    source:
+      address: "0x21d7bDF5a5929AD179F8cA0c9014A0B62ae6Bfd1"
+      abi: Voter
+      startBlock: 12997000
+    mapping:
+      kind: ethereum/events
+      apiVersion: 0.0.7
+      language: wasm/assemblyscript
+      entities:
+        - VoteCast
+      abis:
+        - name: Voter
+          file: ./abis/voter.json
+      eventHandlers:
+        - event: Voted(indexed address,indexed address,indexed uint256,uint256,uint256,uint256)
+          handler: handleVoterVoted
       file: ./src/mapping.ts

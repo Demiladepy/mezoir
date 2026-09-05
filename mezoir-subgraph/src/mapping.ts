@@ -7,6 +7,7 @@ import {
   Transfer as VeMEZOTransfer,
 } from "../generated/VeMEZO/VeMEZO";
 import { Voted } from "../generated/MockGauge/MockGauge";
+import { Voted as VoterVoted } from "../generated/Voter/Voter";
 import { VePosition, VoteCast } from "../generated/schema";
 import { Address } from "@graphprotocol/graph-ts";
 
@@ -89,6 +90,18 @@ export function handleVoted(event: Voted): void {
     event.transaction.hash.toHexString() + "-" + event.logIndex.toString();
   let vote = new VoteCast(id);
   vote.gauge = event.address;
+  vote.tokenId = event.params.tokenId;
+  vote.voter = event.params.voter;
+  vote.weight = event.params.weight;
+  vote.timestamp = event.block.timestamp;
+  vote.save();
+}
+
+export function handleVoterVoted(event: VoterVoted): void {
+  let id =
+    event.transaction.hash.toHexString() + "-" + event.logIndex.toString();
+  let vote = new VoteCast(id);
+  vote.gauge = event.params.gauge;
   vote.tokenId = event.params.tokenId;
   vote.voter = event.params.voter;
   vote.weight = event.params.weight;
