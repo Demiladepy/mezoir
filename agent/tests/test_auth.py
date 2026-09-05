@@ -26,9 +26,8 @@ BOB = Account.from_key("0x" + "22" * 32)
 def _clean_state(monkeypatch):
     monkeypatch.setenv("AUTH_SECRET", "test-secret-not-a-real-one")
     users.reset_for_tests()
-    auth._pending.clear()
     yield
-    auth._pending.clear()
+    users.reset_for_tests()
 
 
 def _sign(account, message: str) -> str:
@@ -327,3 +326,15 @@ def test_a_raced_first_sign_in_does_not_fail(monkeypatch):
     user = users.upsert_on_sign_in(ALICE.address)
     assert user["address"] == ALICE.address.lower()
     assert commits["n"] == 2, "the retry should have run"
+
+
+def test_a_challenge_issued_on_one_worker_is_verifiable_on_another():
+    """
+    Challenges are stored in DATABASE_URL, not process memory, so any replica that
+    receives /auth/verify can consume the nonce another worker issued.
+    """
+    challenge = auth.create_challenge(ALICE.address)
+    assert users.count_auth_challenges() == 1
+    user = auth.verify_signature(ALICE.address, _sign(ALICE, challenge.message))
+    assert user["address"] == ALICE.address.lower()
+    assert users.count_auth_challenges() == 0

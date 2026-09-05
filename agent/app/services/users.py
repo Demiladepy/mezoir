@@ -17,6 +17,7 @@ exists to let the caller warn about.
 """
 
 import os
+import time
 from datetime import datetime, timezone
 from typing import Any, Optional
 
@@ -64,6 +65,18 @@ class User(Base):
             "display_name": self.display_name,
             "disabled": self.disabled,
         }
+
+
+class AuthChallenge(Base):
+    """Single-use sign-in challenge. Shared via DATABASE_URL so every worker sees it."""
+
+    __tablename__ = "auth_challenges"
+
+    address: Mapped[str] = mapped_column(String(42), primary_key=True)
+    nonce: Mapped[str] = mapped_column(String(64))
+    issued_at: Mapped[int] = mapped_column(Integer)
+    expires_at: Mapped[int] = mapped_column(Integer)
+    message: Mapped[str] = mapped_column(String(1024))
 
 
 _engine = None
@@ -230,6 +243,81 @@ def stats() -> dict[str, Any]:
         "returning_users": returning,
         "backend": configured_backend(),
     }
+
+
+def count_auth_challenges() -> int:
+    with Session(engine()) as session:
+        return int(session.scalar(select(func.count()).select_from(AuthChallenge)) or 0)
+
+
+def purge_auth_challenges_expired() -> int:
+    now = int(time.time())
+    with Session(engine()) as session:
+        stale = session.scalars(
+            select(AuthChallenge).where(AuthChallenge.expires_at < now)
+        ).all()
+        for row in stale:
+            session.delete(row)
+        session.commit()
+        return len(stale)
+
+
+def evict_oldest_auth_challenge() -> None:
+    with Session(engine()) as session:
+        row = session.scalar(
+            select(AuthChallenge).order_by(AuthChallenge.issued_at.asc()).limit(1)
+        )
+        if row is not None:
+            session.delete(row)
+            session.commit()
+
+
+def put_auth_challenge(
+    address: str,
+    *,
+    nonce: str,
+    issued_at: int,
+    expires_at: int,
+    message: str,
+) -> None:
+    key = normalize(address)
+    with Session(engine()) as session:
+        row = session.get(AuthChallenge, key)
+        if row is None:
+            session.add(
+                AuthChallenge(
+                    address=key,
+                    nonce=nonce,
+                    issued_at=issued_at,
+                    expires_at=expires_at,
+                    message=message,
+                )
+            )
+        else:
+            row.nonce = nonce
+            row.issued_at = issued_at
+            row.expires_at = expires_at
+            row.message = message
+        session.commit()
+
+
+def consume_auth_challenge(address: str) -> Optional[dict[str, Any]]:
+    """Remove and return the pending challenge for this address, if any."""
+    key = normalize(address)
+    with Session(engine()) as session:
+        row = session.get(AuthChallenge, key)
+        if row is None:
+            return None
+        data = {
+            "address": row.address,
+            "nonce": row.nonce,
+            "issued_at": row.issued_at,
+            "expires_at": row.expires_at,
+            "message": row.message,
+        }
+        session.delete(row)
+        session.commit()
+        return data
 
 
 def reset_for_tests() -> None:

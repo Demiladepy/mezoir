@@ -348,6 +348,21 @@ def auth_update_me(body: DisplayNameRequest, address: str = Depends(current_user
     return updated
 
 
+ADMIN_SECRET = os.getenv("ADMIN_SECRET", "").strip()
+
+
+def _require_admin(x_admin_key: str | None = Header(default=None)) -> bool:
+    if not ADMIN_SECRET or x_admin_key != ADMIN_SECRET:
+        raise HTTPException(status_code=404, detail="not found")
+    return True
+
+
+@app.get("/admin/stats")
+def admin_stats(_: bool = Depends(_require_admin)):
+    """Headline usage numbers. Requires `X-Admin-Key: ADMIN_SECRET`. Hidden when unset."""
+    return users.stats()
+
+
 @app.get("/agent/dashboard")
 async def get_dashboard(
     address: str | None = None, signed_in: str | None = Depends(optional_user)

@@ -4,6 +4,12 @@ import { useEffect, useState } from "react";
 import { Logo } from "@/components/logo";
 import { Reveal } from "@/components/motion";
 
+const NAV = [
+  { label: "Pricing", href: "/pricing" },
+  { label: "Docs", href: "https://mezo.org/docs/", external: true },
+  { label: "GitHub", href: "https://github.com/Demiladepy/mezoir", external: true },
+] as const;
+
 export function Header() {
   const [mounted, setMounted] = useState(false);
   const [scrolled, setScrolled] = useState(false);
@@ -21,38 +27,53 @@ export function Header() {
 
   return (
     <header
-      className={`sticky top-0 z-50 bg-[#F9F6F0]/90 backdrop-blur-md transition-shadow duration-200 ${
-        scrolled ? "shadow-sm" : ""
+      className={`sticky top-0 z-50 border-b border-transparent bg-[#F9F6F0]/95 backdrop-blur-md transition-all duration-200 ${
+        scrolled ? "border-[#e5e5e5] shadow-sm" : ""
       }`}
     >
-      <div className="mx-auto flex max-w-7xl items-center justify-between gap-6 px-6 py-6 lg:px-12">
-        <Reveal className="flex min-w-0 items-center gap-4" delay={0}>
-          <a href="/" className="group shrink-0" aria-label="Mezoir home">
+      <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-6 py-4 lg:px-12 lg:py-5">
+        <Reveal className="shrink-0" delay={0}>
+          <a href="/" className="group" aria-label="Mezoir home">
             <Logo size="md" />
           </a>
-          <p className="hidden font-mono text-sm text-[#737373] lg:inline">
-            agent for the ve-economy
-          </p>
         </Reveal>
 
-        <Reveal className="flex shrink-0 items-center gap-4" delay={120}>
-          <nav className="hidden items-center gap-6 sm:flex">
-            <a
-              href="/pricing"
-              className="text-sm font-medium text-[#525252] transition-colors hover:text-[#e91e63]"
-            >
-              Pricing
-            </a>
+        <Reveal
+          className="hidden flex-1 items-center justify-center gap-8 md:flex"
+          delay={60}
+        >
+          <nav className="flex items-center gap-8">
+            {NAV.map(({ label, href, ...rest }) => (
+              <a
+                key={label}
+                href={href}
+                {...("external" in rest && rest.external
+                  ? { target: "_blank", rel: "noopener noreferrer" }
+                  : {})}
+                className="text-sm font-medium text-[#525252] transition-colors hover:text-black"
+              >
+                {label}
+              </a>
+            ))}
           </nav>
+        </Reveal>
+
+        <Reveal className="flex shrink-0 items-center gap-3" delay={120}>
+          <a
+            href="/#run-agent"
+            className="hidden text-sm font-medium text-[#525252] transition-colors hover:text-black sm:inline"
+          >
+            Run agent
+          </a>
           <div className="overflow-hidden rounded-full">
             {mounted ? (
-              <ConnectButton label="Connect Wallet" />
+              <ConnectButton label="Connect wallet" />
             ) : (
               <button
                 type="button"
-                className="rounded-full bg-black px-6 py-3 text-sm font-medium text-white"
+                className="mezo-cta-primary px-6 py-2.5 text-sm"
               >
-                Connect Wallet
+                Connect wallet
               </button>
             )}
           </div>

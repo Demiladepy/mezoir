@@ -155,6 +155,23 @@
   .mezo-card {
     @apply rounded-3xl border border-[#e5e5e5] bg-white shadow-[0_1px_3px_rgba(0,0,0,0.04)] transition-shadow duration-200 hover:shadow-[0_4px_12px_rgba(0,0,0,0.08)];
   }
+
+  .mezo-cta-primary {
+    @apply rounded-full bg-black text-white transition-all duration-200 hover:scale-[1.02] hover:bg-[#171717];
+    box-shadow:
+      0 0 0 1px rgba(233, 30, 99, 0.35),
+      0 1px 2px rgba(0, 0, 0, 0.06);
+  }
+
+  .mezo-cta-primary:hover {
+    box-shadow:
+      0 0 0 1px rgba(233, 30, 99, 0.55),
+      0 4px 14px rgba(233, 30, 99, 0.15);
+  }
+
+  .mezo-cta-secondary {
+    @apply rounded-full border border-[#e5e5e5] bg-white text-black transition-all duration-200 hover:border-[#d4d4d4] hover:bg-[#fafafa];
+  }
 }
 
 @keyframes logo-wiggle {

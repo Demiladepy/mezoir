@@ -140,9 +140,9 @@ once the frontend's sign-in has shipped everywhere.
   waits out a week-long token.
 - Addresses are stored lowercase. Checksum casing is presentational, and storing it as
   given lets one wallet hold two accounts.
-- **Challenges live in a per-process dict.** Sign-in therefore breaks across multiple
-  workers or replicas: the nonce issued by one is unknown to the others. Needs a shared
-  store before scaling past one process.
+- **Challenges are stored in `auth_challenges` via `DATABASE_URL`,** so sign-in works
+  across replicas as long as every worker shares the same database. Postgres on Render
+  is the production path; SQLite is fine for single-process dev.
 - Accounts live behind `DATABASE_URL`, defaulting to SQLite. On a container with an
   ephemeral filesystem that loses every account on redeploy — use Postgres in
   production.

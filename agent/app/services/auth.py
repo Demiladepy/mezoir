@@ -18,6 +18,9 @@ Sessions are JWTs signed with `AUTH_SECRET`. There is deliberately no default se
 a shipped constant would let anyone mint a token for any address, which is a total
 authentication bypass. When it is unset a random one is generated at startup, so
 development works and sessions simply do not survive a restart.
+
+Challenges are stored in the database (`auth_challenges` via `DATABASE_URL`) so every
+worker and replica shares the same pending nonces.
 """
 
 import os
@@ -70,11 +73,6 @@ class Challenge:
     message: str
 
 
-# Issued nonces, keyed by lowercase address. In-process, so a multi-replica deployment
-# needs a shared store or sticky sessions -- a nonce issued by one replica is unknown
-# to the others and sign-in fails.
-_pending: dict[str, Challenge] = {}
-
 # /auth/nonce needs no credentials and an address is just 20 random bytes, so without
 # a ceiling a caller can mint entries until the process is killed. Expired challenges
 # are swept on every issue, and the cap bounds the worst case regardless.
@@ -101,26 +99,42 @@ def build_message(address: str, nonce: str, issued_at: int, expires_at: int) -> 
     )
 
 
+def _row_to_challenge(row: dict[str, Any], checksum: str) -> Challenge:
+    return Challenge(
+        address=checksum,
+        nonce=row["nonce"],
+        issued_at=row["issued_at"],
+        expires_at=row["expires_at"],
+        message=row["message"],
+    )
+
+
 def create_challenge(address: str) -> Challenge:
     """Issue a single-use challenge for this address."""
     checksum = _require_address(address)
     purge_expired()
-    if len(_pending) >= MAX_PENDING_CHALLENGES:
+    while pending_count() >= MAX_PENDING_CHALLENGES:
         # Drop the oldest rather than refuse: a full table would otherwise let an
         # attacker lock every legitimate user out of signing in.
-        oldest = min(_pending, key=lambda k: _pending[k].issued_at)
-        _pending.pop(oldest, None)
+        users.evict_oldest_auth_challenge()
     now = int(time.time())
     nonce = secrets.token_hex(16)
-    challenge = Challenge(
+    expires_at = now + NONCE_TTL_SECONDS
+    message = build_message(checksum, nonce, now, expires_at)
+    users.put_auth_challenge(
+        checksum,
+        nonce=nonce,
+        issued_at=now,
+        expires_at=expires_at,
+        message=message,
+    )
+    return Challenge(
         address=checksum,
         nonce=nonce,
         issued_at=now,
-        expires_at=now + NONCE_TTL_SECONDS,
-        message=build_message(checksum, nonce, now, now + NONCE_TTL_SECONDS),
+        expires_at=expires_at,
+        message=message,
     )
-    _pending[checksum.lower()] = challenge
-    return challenge
 
 
 def _require_address(address: str) -> str:
@@ -140,11 +154,11 @@ def verify_signature(address: str, signature: str) -> dict[str, Any]:
     be retried against the same challenge.
     """
     checksum = _require_address(address)
-    key = checksum.lower()
-
-    challenge = _pending.pop(key, None)
-    if challenge is None:
+    row = users.consume_auth_challenge(checksum)
+    if row is None:
         raise AuthError("no sign-in request is pending for this address; request a new one")
+
+    challenge = _row_to_challenge(row, checksum)
 
     if int(time.time()) > challenge.expires_at:
         raise AuthError("this sign-in request has expired; request a new one")
@@ -157,7 +171,7 @@ def verify_signature(address: str, signature: str) -> dict[str, Any]:
         raise AuthError(f"could not verify that signature: {e}") from e
 
     # Compare case-insensitively: recover_message returns checksummed, and clients vary.
-    if recovered.lower() != key:
+    if recovered.lower() != checksum.lower():
         raise AuthError("that signature was produced by a different wallet")
 
     if users.is_disabled(checksum):
@@ -215,13 +229,9 @@ def read_token(token: str) -> str:
 
 def pending_count() -> int:
     """Outstanding challenges, for tests and diagnostics."""
-    return len(_pending)
+    return users.count_auth_challenges()
 
 
 def purge_expired() -> int:
     """Drop challenges nobody completed. Returns how many were removed."""
-    now = int(time.time())
-    stale = [k for k, c in _pending.items() if c.expires_at < now]
-    for k in stale:
-        _pending.pop(k, None)
-    return len(stale)
+    return users.purge_auth_challenges_expired()

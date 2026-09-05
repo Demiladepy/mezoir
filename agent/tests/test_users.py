@@ -106,3 +106,28 @@ def test_stats_on_an_empty_database():
     s = users.stats()
     assert s["total_users"] == 0
     assert s["total_sign_ins"] == 0
+
+
+def test_admin_stats_is_hidden_without_a_configured_secret(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    import app.main as main
+
+    monkeypatch.setattr(main, "ADMIN_SECRET", "")
+    client = TestClient(main.app)
+    assert (
+        client.get("/admin/stats", headers={"X-Admin-Key": "guess"}).status_code == 404
+    )
+
+
+def test_admin_stats_returns_usage_with_the_admin_key(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    import app.main as main
+
+    monkeypatch.setattr(main, "ADMIN_SECRET", "test-admin-key")
+    users.upsert_on_sign_in(A)
+    client = TestClient(main.app)
+    res = client.get("/admin/stats", headers={"X-Admin-Key": "test-admin-key"})
+    assert res.status_code == 200
+    assert res.json()["total_users"] == 1

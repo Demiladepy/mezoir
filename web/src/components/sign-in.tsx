@@ -120,7 +120,7 @@ export function SignInPanel() {
         <button
           onClick={start}
           disabled={busy}
-          className="rounded-2xl bg-black px-5 py-2.5 text-sm font-medium text-white disabled:opacity-50"
+          className="mezo-cta-primary px-5 py-2.5 text-sm font-medium disabled:opacity-50"
         >
           {busy ? "Check your wallet…" : "Sign in"}
         </button>
