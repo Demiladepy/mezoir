@@ -203,11 +203,11 @@ cp .env.example .env
 | `GET` | `/health` | Liveness |
 | `GET` | `/agent/dashboard` | Live positions (Goldsky → RPC fallback); `?address=` to scope to a wallet |
 | `GET` | `/agent/execute_stream` | **SSE** — full intent run (operator-signed) |
-| `GET` | `/agent/ready/delegated` | Preflight for v0.2 path (`?vote=true` checks operator key) |
+| `GET` | `/agent/ready/delegated` | Preflight (`?vote=true` for chain checks; `?user=0x…` for gauge preview) |
+| `POST` | `/agent/execute_delegated` | Agent vote+poke on user-owned position (`poke_only: true` retries poke) |
 | `POST` | `/agent/auth/challenge` | Wallet sign-in — issue challenge |
 | `POST` | `/agent/auth/verify` | Wallet sign-in — exchange signature for JWT |
 | `POST` | `/agent/plan` | Decide actions, return **unsigned** txs for the user to sign |
-| `POST` | `/agent/execute_delegated` | Agent casts the gauge vote on a position the user owns |
 | `GET` | `/agent/lock/{id}` | veBTC lock read |
 | `GET` | `/agent/lock_mezo/{id}` | veMEZO lock read |
 | `POST` | `/agent/lock_btc` | Lock BTC |

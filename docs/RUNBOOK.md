@@ -54,7 +54,15 @@ VITE_WALLETCONNECT_PROJECT_ID=<Reown Cloud>
 ### Readiness check
 
 ```bash
-curl -s "https://mezoir-1.onrender.com/agent/ready/delegated?vote=true" | jq
+curl -s "https://mezoir-1.onrender.com/agent/ready/delegated?vote=true&user=0xYourWallet"
+```
+
+Full audit (offline tests + live readiness):
+
+```bash
+cd agent
+python scripts/audit.py
+python scripts/audit.py --base https://mezoir-1.onrender.com --user 0xYourWallet
 ```
 
 Expect `"ready": true` before inviting users to the delegated path.

@@ -55,23 +55,33 @@ export interface DelegatedReady {
   ready: boolean;
   network: string;
   chain_id: number;
+  rpc_block_number?: number | null;
   vebtc_proxy: string | null;
   vemezo_proxy: string | null;
   operator_address: string | null;
   voter_address: string;
   gauge_strategy: string;
   target_gauge: string | null;
+  gauge_preview?: {
+    gauge: string | null;
+    reason: string;
+    strategy: string;
+    considered: number;
+  } | null;
   vote_broadcast_ready: boolean | null;
   issues: string[];
 }
 
 export async function fetchDelegatedReady(
-  vote = false,
-  signal?: AbortSignal,
+  options: { vote?: boolean; userAddress?: string; signal?: AbortSignal } = {},
 ): Promise<DelegatedReady> {
+  const params = new URLSearchParams();
+  if (options.vote) params.set("vote", "true");
+  if (options.userAddress) params.set("user", options.userAddress);
+  const qs = params.toString();
   const res = await fetch(
-    `${AGENT_URL}/agent/ready/delegated${vote ? "?vote=true" : ""}`,
-    { signal, headers: authHeaders() },
+    `${AGENT_URL}/agent/ready/delegated${qs ? `?${qs}` : ""}`,
+    { signal: options.signal, headers: authHeaders() },
   );
   if (!res.ok) {
     throw new Error(`readiness check failed (${res.status})`);
@@ -116,6 +126,7 @@ export interface DelegatedVoteResult {
   gauge_name: string | null;
   gauge_address?: string | null;
   gauge_reason?: string | null;
+  poke_only?: boolean;
   tx_hash: string;
   poke_tx_hash?: string | null;
   poke_error?: string | null;
@@ -135,6 +146,8 @@ export async function executeDelegated(params: {
    * ran concurrently.
    */
   tokenId?: number;
+  /** Retry poke after vote landed but boost did not apply. */
+  pokeOnly?: boolean;
   signal?: AbortSignal;
 }): Promise<DelegatedVoteResult> {
   const res = await fetch(`${AGENT_URL}/agent/execute_delegated`, {
@@ -143,6 +156,7 @@ export async function executeDelegated(params: {
     body: JSON.stringify({
       user_address: params.userAddress,
       ...(params.tokenId != null ? { token_id: params.tokenId } : {}),
+      ...(params.pokeOnly ? { poke_only: true } : {}),
     }),
     signal: params.signal,
   });

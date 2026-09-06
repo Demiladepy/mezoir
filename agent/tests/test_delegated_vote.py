@@ -195,3 +195,27 @@ def test_ownership_check_is_case_insensitive(client, votes, monkeypatch):
 
     assert res.status_code == 200
     assert votes == [(9, strategy.DEFAULT_VOTE_WEIGHT_WEI)]
+
+
+def test_poke_only_skips_vote_and_cooldown(client, monkeypatch):
+    """After a vote lands, poke-only retry must not re-vote or hit cooldown."""
+    monkeypatch.setattr(vemezo, "owner_of_mezo", lambda tid: USER)
+    poke_calls: list[int] = []
+
+    def fake_poke(token_id):
+        poke_calls.append(int(token_id))
+        return {"tx_hash": "0xpokeonly", "block_number": 99, "token_id": token_id}
+
+    monkeypatch.setattr(voter, "poke", fake_poke)
+    monkeypatch.setattr(voter, "vote_and_poke", lambda *a, **k: (_ for _ in ()).throw(
+        AssertionError("vote_and_poke must not run for poke_only")
+    ))
+
+    body = {"user_address": USER, "token_id": 9, "poke_only": True}
+    res = client.post("/agent/execute_delegated", json=body)
+
+    assert res.status_code == 200
+    data = res.json()
+    assert data["poke_only"] is True
+    assert data["tx_hash"] == "0xpokeonly"
+    assert poke_calls == [9]

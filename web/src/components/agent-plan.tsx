@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { parseAbiItem, parseEventLogs } from "viem";
 import { useAccount, useConfig, useSendTransaction, useSwitchChain } from "wagmi";
 import { waitForTransactionReceipt } from "wagmi/actions";
@@ -6,9 +6,11 @@ import { waitForTransactionReceipt } from "wagmi/actions";
 import { MEZO_CHAIN_ID, MEZO_NETWORK, explorerTxUrl } from "@/lib/network";
 import {
   executeDelegated,
+  fetchDelegatedReady,
   fetchPlan,
   planIncludesDelegatedVote,
   signableTransactions,
+  type DelegatedReady,
   type DelegatedVoteResult,
   type PlanResponse,
   type UnsignedTx,
@@ -92,8 +94,31 @@ export function AgentPlan({
   const [voteError, setVoteError] = useState<string | null>(null);
   const [lastMezoTokenId, setLastMezoTokenId] = useState<number | undefined>();
   const [voteRetrying, setVoteRetrying] = useState(false);
+  const [readiness, setReadiness] = useState<DelegatedReady | null>(null);
+  const [readinessError, setReadinessError] = useState<string | null>(null);
 
   const wrongChain = isConnected && chain?.id !== MEZO_CHAIN_ID;
+
+  useEffect(() => {
+    if (!address || wrongChain) {
+      setReadiness(null);
+      setReadinessError(null);
+      return;
+    }
+    const controller = new AbortController();
+    fetchDelegatedReady({
+      vote: true,
+      userAddress: address,
+      signal: controller.signal,
+    })
+      .then(setReadiness)
+      .catch((e) => {
+        if (e instanceof Error && e.name !== "AbortError") {
+          setReadinessError(e.message);
+        }
+      });
+    return () => controller.abort();
+  }, [address, wrongChain]);
 
   const handlePlan = useCallback(async () => {
     if (!address) return;
@@ -126,14 +151,18 @@ export function AgentPlan({
   }, []);
 
   const castDelegatedVote = useCallback(
-    async (mezoTokenId?: number) => {
+    async (mezoTokenId?: number, pokeOnly = false) => {
       if (!address || !plan) return;
       setVoteRetrying(true);
       setPhase("delegating");
       setVoteError(null);
       try {
         setVote(
-          await executeDelegated({ userAddress: address, tokenId: mezoTokenId }),
+          await executeDelegated({
+            userAddress: address,
+            tokenId: mezoTokenId,
+            pokeOnly,
+          }),
         );
       } catch (e) {
         setVoteError(e instanceof Error ? e.message : "delegated vote failed");
@@ -235,6 +264,29 @@ export function AgentPlan({
           </button>
         )}
       </div>
+
+      {readinessError && (
+        <div className="mt-4 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          Agent readiness check failed: {readinessError}
+        </div>
+      )}
+
+      {readiness && !readiness.ready && (
+        <div className="mt-4 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          <p className="font-medium">Agent not ready for delegated votes</p>
+          <ul className="mt-2 list-inside list-disc text-xs">
+            {readiness.issues.map((issue) => (
+              <li key={issue}>{issue}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {readiness?.ready && readiness.gauge_preview?.gauge && (
+        <p className="mt-4 text-xs text-[#737373]">
+          Boost gauge preview: {readiness.gauge_preview.reason}
+        </p>
+      )}
 
       {error && (
         <div className="mt-4 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
@@ -361,6 +413,16 @@ export function AgentPlan({
                       Vote landed but poke failed: {vote.poke_error}
                     </p>
                   )}
+                  {vote.poke_error && (
+                    <button
+                      type="button"
+                      onClick={() => castDelegatedVote(vote.token_id, true)}
+                      disabled={voteRetrying}
+                      className="mt-2 rounded-xl bg-amber-900 px-4 py-2 text-xs font-medium text-white disabled:opacity-50"
+                    >
+                      {voteRetrying ? "Poking…" : "Retry poke (apply boost)"}
+                    </button>
+                  )}
                 </div>
               )}
             </div>
@@ -380,7 +442,7 @@ export function AgentPlan({
               )}
               <button
                 type="button"
-                onClick={() => castDelegatedVote(lastMezoTokenId)}
+                onClick={() => castDelegatedVote(lastMezoTokenId, false)}
                 disabled={voteRetrying}
                 className="mt-3 rounded-xl bg-amber-900 px-4 py-2 text-xs font-medium text-white disabled:opacity-50"
               >

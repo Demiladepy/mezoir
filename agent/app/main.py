@@ -81,6 +81,10 @@ class DelegatedVoteRequest(BaseModel):
         None, description="veMEZO token to vote with; defaults to the newest one"
     )
     weight_wei: int | None = Field(None, gt=0)
+    poke_only: bool = Field(
+        False,
+        description="Only poke an existing vote; skips vote broadcast and cooldown",
+    )
 
 
 class LockBtcRequest(BaseModel):
@@ -146,13 +150,14 @@ def health() -> dict[str, str]:
 
 
 @app.get("/agent/ready/delegated")
-def delegated_ready(vote: bool = False) -> dict:
+def delegated_ready(vote: bool = False, user: str | None = None) -> dict:
     """
     Configuration audit for the v0.2 path.
 
     `?vote=true` includes checks needed before the agent can broadcast a vote.
+    `?user=0x...` previews boost-gauge selection for that wallet.
     """
-    return delegated.readiness(require_vote=vote)
+    return delegated.readiness(require_vote=vote, user_address=user)
 
 
 @app.post("/echo")
@@ -567,6 +572,27 @@ async def execute_delegated_endpoint(
     except RuntimeError as e:
         raise HTTPException(status_code=503, detail=str(e)) from e
 
+    if body.poke_only:
+        try:
+            details = await asyncio.to_thread(voter.poke, token_id)
+        except Exception as e:
+            raise HTTPException(status_code=502, detail=f"poke failed: {e}") from e
+        poke_hash = details["tx_hash"]
+        return {
+            "token_id": token_id,
+            "weight_wei": str(body.weight_wei or strategy.DEFAULT_VOTE_WEIGHT_WEI),
+            "gauge_name": None,
+            "gauge_address": None,
+            "gauge_reason": "poke-only retry",
+            "gauge_strategy": voter.GAUGE_STRATEGY,
+            "poke_only": True,
+            "poke_tx_hash": poke_hash,
+            "poke_error": None,
+            "tx_hash": poke_hash,
+            "block_number": details.get("block_number"),
+            "explorer_url": _explorer_tx_url(poke_hash),
+        }
+
     remaining = users.delegated_vote_seconds_remaining(
         user_address, DELEGATED_VOTE_COOLDOWN_SECONDS
     )
@@ -603,6 +629,7 @@ async def execute_delegated_endpoint(
         "gauge_address": summary.get("gauge_address"),
         "gauge_reason": choice["reason"],
         "gauge_strategy": choice["strategy"],
+        "poke_only": False,
         "poke_tx_hash": details.get("poke_tx_hash"),
         "poke_error": details.get("poke_error"),
         "tx_hash": details["tx_hash"],
