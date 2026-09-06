@@ -30,6 +30,10 @@ def operator_address() -> str | None:
     return normalize(os.environ.get("AGENT_OPERATOR_ADDRESS", ""))
 
 
+def operator_private_key_configured() -> bool:
+    return bool(os.environ.get("AGENT_OPERATOR_PRIVATE_KEY", "").strip())
+
+
 def resolve_owner(address: str | None = None) -> str | None:
     """
     Subject address for a read: the caller's address when supplied and valid,

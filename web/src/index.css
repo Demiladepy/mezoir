@@ -196,15 +196,16 @@
   }
 
   .partner-logo img {
-    filter: grayscale(1) opacity(0.55);
+    filter: brightness(0);
+    opacity: 0.45;
     transition:
-      filter 0.3s ease,
+      opacity 0.3s ease,
       transform 0.3s ease;
   }
 
   .partner-logo:hover img,
   .partner-logo:focus-visible img {
-    filter: grayscale(0) opacity(1);
+    opacity: 0.85;
   }
 
   @media (prefers-reduced-motion: reduce) {

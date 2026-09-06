@@ -161,6 +161,11 @@ def build_for_action(action: dict, block_timestamp: int) -> list[UnsignedTx]:
     ValueError for an action type with no user-signed form — silently returning [] for
     an unknown type would drop a step out of the plan without anyone noticing.
     """
+    if not vebtc.VEBTC_PROXY:
+        raise ValueError("VEBTC_PROXY_ADDRESS is not configured")
+    if not vemezo.VEMEZO_PROXY:
+        raise ValueError("VEMEZO_PROXY_ADDRESS is not configured")
+
     atype = action.get("type")
     params: dict[str, Any] = action.get("params", {}) or {}
 

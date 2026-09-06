@@ -9,9 +9,9 @@ does not own. Chain access is stubbed throughout; this runs offline.
 import pytest
 from fastapi.testclient import TestClient
 
-from app import main
+import app.main as main
 from app.main import app
-from app.services import strategy, vemezo, voter
+from app.services import strategy, users, vemezo, voter
 from conftest import USER
 
 OTHER = "0x00000000000000000000000000000000000000ff"
@@ -20,11 +20,11 @@ VOTE_RECEIPT = {"tx_hash": "0xabc123", "block_number": 13274545}
 
 
 @pytest.fixture
-def client():
-    # The cooldown map is module state; a leftover entry would fail unrelated tests.
-    main._last_delegated_vote.clear()
+def client(monkeypatch):
+    users.reset_for_tests()
+    monkeypatch.setattr("app.services.delegated.assert_vote_ready", lambda: None)
     yield TestClient(app)
-    main._last_delegated_vote.clear()
+    users.reset_for_tests()
 
 
 GAUGE = "0xe32939daEd7142ddFF0e13535F8A64eC362b14f3"
@@ -155,21 +155,22 @@ def test_rate_limit_is_per_address(client, votes, monkeypatch):
     assert len(votes) == 2
 
 
-def test_a_failed_vote_still_holds_the_cooldown(client, votes, monkeypatch):
-    """
-    The cooldown is taken before broadcasting. A failure may mean the transaction went
-    out and the receipt wait died, so retrying freely could vote twice.
-    """
+def test_a_failed_vote_clears_cooldown_so_the_caller_can_retry(client, votes, monkeypatch):
+    """A vote that never lands should not lock the user out for 30s."""
     monkeypatch.setattr(vemezo, "owner_of_mezo", lambda tid: USER)
+    attempts = {"n": 0}
 
-    def boom(*_a, **_k):
-        raise RuntimeError("receipt timeout")
+    def flaky(*_a, **_k):
+        attempts["n"] += 1
+        if attempts["n"] == 1:
+            raise RuntimeError("simulation reverted")
+        return dict(VOTE_RECEIPT, poke_tx_hash="0xpoke", poke_error=None)
 
-    monkeypatch.setattr(voter, "vote_and_poke", boom)
+    monkeypatch.setattr(voter, "vote_and_poke", flaky)
     body = {"user_address": USER, "token_id": 9}
 
     assert client.post("/agent/execute_delegated", json=body).status_code == 502
-    assert client.post("/agent/execute_delegated", json=body).status_code == 429
+    assert client.post("/agent/execute_delegated", json=body).status_code == 200
 
 
 def test_rejected_requests_do_not_consume_the_cooldown(client, votes, monkeypatch):

@@ -21,7 +21,12 @@ load_dotenv()
 _NETWORK = network.get_network()
 RPC_URL = _NETWORK.rpc_url
 CHAIN_ID = _NETWORK.chain_id
-VEMEZO_PROXY = os.getenv("VEMEZO_PROXY_ADDRESS", "")
+# Canonical Matsnet proxy (testnet default when env is unset).
+_MATSNET_VEMEZO = "0xaCE816CA2bcc9b12C59799dcC5A959Fb9b98111b"
+VEMEZO_PROXY = (
+    os.getenv("VEMEZO_PROXY_ADDRESS", "").strip()
+    or (_MATSNET_VEMEZO if _NETWORK.name == network.TESTNET else "")
+)
 OPERATOR_PK = os.getenv("AGENT_OPERATOR_PRIVATE_KEY", "")
 # Mezo MEZO ERC20 precompile (public address, not a secret).
 MEZO_TOKEN_ADDRESS = "0x7b7C000000000000000000000000000000000001"

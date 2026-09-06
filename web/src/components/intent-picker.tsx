@@ -11,15 +11,15 @@ const PRESET_INTENTS = [
   { label: "Balanced: optimize across both", value: "Balanced: optimize across both" },
   { label: "Park me defensively", value: "Park me defensively" },
   {
-    label: "Conservative — defensive lock, max capital flexibility",
+    label: "Conservative: defensive lock, max capital flexibility",
     value: "defensive lock, minimize risk, keep flexibility",
   },
   {
-    label: "Yield Farmer — max lock duration, max emissions",
+    label: "Yield Farmer: max lock duration, max emissions",
     value: "yield farmer, max lock, maximum boost",
   },
   {
-    label: "Diversifier — spread across both assets, moderate duration",
+    label: "Diversifier: spread across both assets, moderate duration",
     value: "just diversify, spread evenly, moderate exposure",
   },
 ] as const;

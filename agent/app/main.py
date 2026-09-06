@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 from app.services import (
     accounts,
     auth,
+    delegated,
     goldsky,
     network,
     strategy,
@@ -142,6 +143,16 @@ echo_flow = graph.compile()
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+@app.get("/agent/ready/delegated")
+def delegated_ready(vote: bool = False) -> dict:
+    """
+    Configuration audit for the v0.2 path.
+
+    `?vote=true` includes checks needed before the agent can broadcast a vote.
+    """
+    return delegated.readiness(require_vote=vote)
 
 
 @app.post("/echo")
@@ -462,6 +473,11 @@ async def plan_endpoint(
     # Plan for whoever is signed in; the body address is only a fallback.
     body.user_address = resolve_caller(signed_in, body.user_address)
 
+    try:
+        await asyncio.to_thread(delegated.assert_plan_ready)
+    except RuntimeError as e:
+        raise HTTPException(status_code=503, detail=str(e)) from e
+
     parsed = await asyncio.to_thread(parse_intent_llm, body.intent)
     snapshot = await asyncio.to_thread(vebtc.read_chain_snapshot, body.user_address)
 
@@ -499,7 +515,6 @@ async def plan_endpoint(
 DELEGATED_VOTE_COOLDOWN_SECONDS = int(
     os.getenv("DELEGATED_VOTE_COOLDOWN_SECONDS", "30")
 )
-_last_delegated_vote: dict[str, float] = {}
 
 
 @app.post("/agent/execute_delegated")
@@ -547,19 +562,24 @@ async def execute_delegated_endpoint(
             detail=f"veMEZO #{token_id} is not owned by {user_address}",
         )
 
-    now = time.monotonic()
-    last = _last_delegated_vote.get(user_address)
-    if last is not None and now - last < DELEGATED_VOTE_COOLDOWN_SECONDS:
+    try:
+        await asyncio.to_thread(delegated.assert_vote_ready)
+    except RuntimeError as e:
+        raise HTTPException(status_code=503, detail=str(e)) from e
+
+    remaining = users.delegated_vote_seconds_remaining(
+        user_address, DELEGATED_VOTE_COOLDOWN_SECONDS
+    )
+    if remaining is not None:
         raise HTTPException(
             status_code=429,
             detail=(
-                f"a vote for {user_address} was just cast; retry in "
-                f"{DELEGATED_VOTE_COOLDOWN_SECONDS - int(now - last)}s"
+                f"a vote for {user_address} was just cast; retry in {remaining}s"
             ),
         )
     # Recorded before the send, so a slow or hanging broadcast cannot be retried into
     # a second vote while the first is still in flight.
-    _last_delegated_vote[user_address] = now
+    users.record_delegated_vote(user_address)
 
     weight = int(body.weight_wei or strategy.DEFAULT_VOTE_WEIGHT_WEI)
     choice = await asyncio.to_thread(voter.select_gauge, user_address)
@@ -572,6 +592,7 @@ async def execute_delegated_endpoint(
     try:
         details = await asyncio.to_thread(voter.vote_and_poke, token_id, target, weight)
     except Exception as e:
+        users.clear_delegated_vote_cooldown(user_address)
         raise HTTPException(status_code=502, detail=f"vote failed: {e}") from e
 
     summary = await asyncio.to_thread(voter.gauge_summary, target)
@@ -935,7 +956,7 @@ async def execute_stream_endpoint(
                             {
                                 "type": "log",
                                 "timestamp": _ts(),
-                                "message": "Extend not supported on mock — falling back to lock_new",
+                                "message": "Extend not supported on mock; falling back to lock_new",
                             }
                         )
                         await asyncio.sleep(0)
@@ -967,7 +988,7 @@ async def execute_stream_endpoint(
                             {
                                 "type": "log",
                                 "timestamp": _ts(),
-                                "message": "Extend not supported on mock — falling back to lock_mezo",
+                                "message": "Extend not supported on mock; falling back to lock_mezo",
                             }
                         )
                         await asyncio.sleep(0)
@@ -981,7 +1002,7 @@ async def execute_stream_endpoint(
                                 {
                                     "type": "log",
                                     "timestamp": _ts(),
-                                    "message": "No veMEZO position available to vote — skipping",
+                                    "message": "No veMEZO position available to vote; skipping",
                                 }
                             )
                             await asyncio.sleep(0)
@@ -1004,8 +1025,7 @@ async def execute_stream_endpoint(
                             "type": "log",
                             "timestamp": _ts(),
                             "message": (
-                                f"Chose gauge {voter.gauge_label(target)} — "
-                                f"{choice['reason']}"
+                                f"Chose gauge {voter.gauge_label(target)}: {choice['reason']}"
                             ),
                         }
                     )
@@ -1025,6 +1045,8 @@ async def execute_stream_endpoint(
                             "tx_hash": details["tx_hash"],
                             "explorer_url": _explorer_tx_url(details["tx_hash"]),
                             "gauge_name": details["gauge_name"],
+                            "poke_tx_hash": details.get("poke_tx_hash"),
+                            "poke_error": details.get("poke_error"),
                         }
                     )
                     await asyncio.sleep(0)
@@ -1104,7 +1126,7 @@ async def execute_stream_endpoint(
         except Exception as e:
             print(f"explain_plan failed: {e}")
             explanation = (
-                f"Plan complete for your {parsed.profile.replace('_', ' ')} intent — "
+                f"Plan complete for your {parsed.profile.replace('_', ' ')} intent. "
                 f"{len(actions)} action(s) executed. See the action log above for details."
             )
         yield _sse({"type": "explanation", "text": explanation})

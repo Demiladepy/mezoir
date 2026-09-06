@@ -14,7 +14,7 @@ interface LockInfo {
 }
 
 function shortenOwner(addr: string | null) {
-  if (!addr || addr.length < 12) return addr ?? "—";
+  if (!addr || addr.length < 12) return addr ?? "n/a";
   return `${addr.slice(0, 6)}…${addr.slice(-3)}`;
 }
 
@@ -90,7 +90,7 @@ export function LiveActivity() {
           Recent positions
         </h2>
         <p className="mt-2 text-sm text-[#525252]">
-          On-chain reads · token IDs 1–5 · 30s refresh
+          On-chain reads · token IDs 1-5 · 30s refresh
         </p>
       </div>
       <div>
@@ -123,7 +123,7 @@ export function LiveActivity() {
                         ? `${row.amount_btc.toFixed(6)} BTC`
                         : row.amount_wei != null
                           ? `${row.amount_wei} wei`
-                          : "—"}
+                          : "n/a"}
                     </dd>
                   </div>
                   <div>
@@ -140,7 +140,7 @@ export function LiveActivity() {
                             undefined,
                             { dateStyle: "medium", timeStyle: "short" },
                           )
-                        : "—"}
+                        : "n/a"}
                     </dd>
                   </div>
                 </dl>

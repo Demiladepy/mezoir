@@ -150,7 +150,7 @@ python -m pytest
 | `MEZO_TESTNET_RPC_URL` | Mezo RPC |
 | `VEBTC_PROXY_ADDRESS` / `VEMEZO_PROXY_ADDRESS` | Contract targets |
 | `AGENT_OPERATOR_PRIVATE_KEY` | Signs agent txs |
-| `GOLDSKY_SUBGRAPH_URL` | Optional — dashboard via subgraph |
+| `GOLDSKY_SUBGRAPH_URL` | Optional. Dashboard via subgraph (`mezoir/0.0.3` on testnet) |
 | `ANTHROPIC_API_KEY` | LLM intent + explanations |
 
 ### 2 · Web
@@ -242,7 +242,7 @@ Built on Mezo primitives: Matchbox, veBTC, veMEZO, gauges. Thanks to the Mezo te
 | Sponsor | What Mezoir uses | Where to verify |
 |---------|------------------|-----------------|
 | **Validation Cloud** | Dedicated Mezo RPC endpoint replacing public-rate-limited RPC for all agent reads + tx broadcasts | `agent/.env`: `MEZO_TESTNET_RPC_URL`; agent service running at [mezoir-1.onrender.com](https://mezoir-1.onrender.com) |
-| **Goldsky** | Live subgraph indexing Deposit + Voted events on canonical veBTC, veMEZO, and MockGauge. Powers the dashboard's recent activity feed and live positions (sub-second response vs RPC's ~10 eth_calls per refresh). | Subgraph deployed at `mezoir/0.0.2`; query path in `agent/app/services/goldsky.py`; mapping logic in `mezoir-subgraph/` |
+| **Goldsky** | Live subgraph indexing Deposit events on veBTC/veMEZO plus Voted events from MockGauge and the canonical Mezo Voter. Powers the dashboard and activity feed (sub-second vs ~10 eth_calls per refresh). | Subgraph at `mezoir/0.0.3`; `agent/app/services/goldsky.py`; `mezoir-subgraph/` |
 
 **Scaffolded for future:** Tenderly transaction simulation — Mezo testnet not currently on Tenderly's supported chains list; integration architecture is in place and ready when chain support arrives.
 

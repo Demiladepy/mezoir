@@ -21,7 +21,7 @@ const PARTNERS = [
     name: "Supernormal Foundation",
     href: "https://www.supernormal.foundation/",
     src: "/partners/supernormal.png",
-    height: 28,
+    height: 32,
   },
 ] as const;
 

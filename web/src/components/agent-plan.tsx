@@ -7,12 +7,12 @@ import { MEZO_CHAIN_ID, MEZO_NETWORK, explorerTxUrl } from "@/lib/network";
 import {
   executeDelegated,
   fetchPlan,
+  planIncludesDelegatedVote,
   signableTransactions,
   type DelegatedVoteResult,
   type PlanResponse,
   type UnsignedTx,
 } from "@/lib/agent-plan";
-
 
 /**
  * Emitted by veBTC/veMEZO on createLock. Reading tokenId straight out of the lock
@@ -27,14 +27,11 @@ function tokenIdFromReceipt(logs: readonly unknown[]): number | undefined {
   try {
     const parsed = parseEventLogs({
       abi: [DEPOSIT_EVENT],
-      // viem types this as its own Log shape; the receipt's logs satisfy it at runtime.
       logs: logs as Parameters<typeof parseEventLogs>[0]["logs"],
     });
     const id = parsed[0]?.args?.tokenId;
     return id == null ? undefined : Number(id);
   } catch {
-    // A missing or unparseable Deposit log is not fatal: the agent falls back to
-    // resolving the newest position itself.
     return undefined;
   }
 }
@@ -93,6 +90,8 @@ export function AgentPlan({
   const [error, setError] = useState<string | null>(null);
   const [vote, setVote] = useState<DelegatedVoteResult | null>(null);
   const [voteError, setVoteError] = useState<string | null>(null);
+  const [lastMezoTokenId, setLastMezoTokenId] = useState<number | undefined>();
+  const [voteRetrying, setVoteRetrying] = useState(false);
 
   const wrongChain = isConnected && chain?.id !== MEZO_CHAIN_ID;
 
@@ -101,12 +100,12 @@ export function AgentPlan({
     setPhase("planning");
     setError(null);
     setPlan(null);
-    setTxs([]);
+    setVote(null);
+    setVoteError(null);
+    setLastMezoTokenId(undefined);
     try {
       const result = await fetchPlan({ intent, amountBtc, userAddress: address });
       setPlan(result);
-      setVote(null);
-      setVoteError(null);
       setTxs(
         signableTransactions(result.plan).map(({ tx, step }) => ({
           tx,
@@ -126,6 +125,26 @@ export function AgentPlan({
     setTxs((prev) => prev.map((t, i) => (i === index ? { ...t, ...patch } : t)));
   }, []);
 
+  const castDelegatedVote = useCallback(
+    async (mezoTokenId?: number) => {
+      if (!address || !plan) return;
+      setVoteRetrying(true);
+      setPhase("delegating");
+      setVoteError(null);
+      try {
+        setVote(
+          await executeDelegated({ userAddress: address, tokenId: mezoTokenId }),
+        );
+      } catch (e) {
+        setVoteError(e instanceof Error ? e.message : "delegated vote failed");
+      } finally {
+        setVoteRetrying(false);
+      }
+      setPhase("done");
+    },
+    [address, plan],
+  );
+
   const handleSign = useCallback(async () => {
     setPhase("signing");
     setError(null);
@@ -137,6 +156,7 @@ export function AgentPlan({
       try {
         update(i, { status: "signing", error: undefined });
         const hash = await sendTransactionAsync({
+          chainId: entry.tx.chainId,
           to: entry.tx.to,
           data: entry.tx.data,
           value: BigInt(entry.tx.value),
@@ -154,8 +174,6 @@ export function AgentPlan({
       } catch (e) {
         const message = e instanceof Error ? e.message : "transaction failed";
         update(i, { status: "failed", error: message });
-        // Later steps depend on earlier ones (you cannot delegate a position that was
-        // never created), so stop rather than prompting for signatures that must fail.
         setTxs((prev) =>
           prev.map((t, idx) =>
             idx > i && t.status === "pending" ? { ...t, status: "skipped" } : t,
@@ -167,23 +185,14 @@ export function AgentPlan({
       }
     }
 
-    // Delegation is on-chain now, so the agent can vote with the new position.
-    const hasAgentStep = plan?.plan.some((s) => s.signer === "agent") ?? false;
-    if (hasAgentStep && address) {
-      setPhase("delegating");
-      try {
-        setVote(
-          await executeDelegated({ userAddress: address, tokenId: mezoTokenId }),
-        );
-      } catch (e) {
-        // The user's locks are already in place; only the vote failed. Say so
-        // without marking the whole run as failed.
-        setVoteError(e instanceof Error ? e.message : "delegated vote failed");
-      }
-    }
+    setLastMezoTokenId(mezoTokenId);
 
-    setPhase("done");
-  }, [txs, sendTransactionAsync, config, update, plan, address]);
+    if (planIncludesDelegatedVote(plan?.plan ?? [])) {
+      await castDelegatedVote(mezoTokenId);
+    } else {
+      setPhase("done");
+    }
+  }, [txs, sendTransactionAsync, config, update, plan, castDelegatedVote]);
 
   const agentSteps = useMemo(
     () => plan?.plan.filter((s) => s.signer === "agent") ?? [],
@@ -204,7 +213,7 @@ export function AgentPlan({
         <div>
           <h3 className="text-base font-semibold text-black">Sign it yourself</h3>
           <p className="mt-1 text-sm text-[#737373]">
-            The agent plans; your wallet signs. Positions are minted to you — the agent
+            The agent plans; your wallet signs. Positions are minted to you. The agent
             is only authorised to vote and rebalance.
           </p>
         </div>
@@ -281,7 +290,7 @@ export function AgentPlan({
               <ul className="mt-1 space-y-1">
                 {agentSteps.map((s) => (
                   <li key={s.action} className="text-xs text-[#737373]">
-                    {s.action.replace(/_/g, " ")} — {s.rationale}
+                    {s.action.replace(/_/g, " ")}: {s.rationale}
                   </li>
                 ))}
               </ul>
@@ -320,17 +329,38 @@ export function AgentPlan({
                 "."
               )}
               {vote && (
-                <div className="mt-2">
-                  Agent voted with veMEZO #{vote.token_id}
-                  {vote.gauge_name ? ` on ${vote.gauge_name}` : ""} —{" "}
-                  <a
-                    href={vote.explorer_url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="font-mono text-xs underline"
-                  >
-                    {vote.tx_hash.slice(0, 10)}…{vote.tx_hash.slice(-8)}
-                  </a>
+                <div className="mt-2 space-y-1">
+                  <p>
+                    Agent voted with veMEZO #{vote.token_id}
+                    {vote.gauge_name ? ` on ${vote.gauge_name}` : ""}.{" "}
+                    <a
+                      href={vote.explorer_url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="font-mono text-xs underline"
+                    >
+                      vote {vote.tx_hash.slice(0, 10)}…{vote.tx_hash.slice(-8)}
+                    </a>
+                  </p>
+                  {vote.poke_tx_hash && (
+                    <p>
+                      Boost applied (poke).{" "}
+                      <a
+                        href={explorerTxUrl(vote.poke_tx_hash as `0x${string}`)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="font-mono text-xs underline"
+                      >
+                        poke {vote.poke_tx_hash.slice(0, 10)}…
+                        {vote.poke_tx_hash.slice(-8)}
+                      </a>
+                    </p>
+                  )}
+                  {vote.poke_error && (
+                    <p className="text-amber-800">
+                      Vote landed but poke failed: {vote.poke_error}
+                    </p>
+                  )}
                 </div>
               )}
             </div>
@@ -338,8 +368,24 @@ export function AgentPlan({
 
           {phase === "done" && voteError && (
             <div className="mt-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-              Your positions are locked and delegated, but the agent could not cast
-              the vote: {voteError}
+              <p>
+                Your positions are locked and delegated, but the agent could not cast
+                the vote: {voteError}
+              </p>
+              {lastMezoTokenId == null && (
+                <p className="mt-2 text-xs">
+                  No veMEZO token id was read from the lock receipt. The agent may have
+                  picked the wrong position. Retry with the token id from the explorer.
+                </p>
+              )}
+              <button
+                type="button"
+                onClick={() => castDelegatedVote(lastMezoTokenId)}
+                disabled={voteRetrying}
+                className="mt-3 rounded-xl bg-amber-900 px-4 py-2 text-xs font-medium text-white disabled:opacity-50"
+              >
+                {voteRetrying ? "Retrying vote…" : "Retry agent vote"}
+              </button>
             </div>
           )}
         </>

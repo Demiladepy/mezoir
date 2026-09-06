@@ -24,7 +24,12 @@ load_dotenv()
 _NETWORK = network.get_network()
 RPC_URL = _NETWORK.rpc_url
 CHAIN_ID = _NETWORK.chain_id
-VEBTC_PROXY = os.getenv("VEBTC_PROXY_ADDRESS", "0xB63fcCd03521Cf21907627bd7fA465C129479231")
+# Canonical Matsnet proxies (testnet defaults when env is unset).
+_MATSNET_VEBTC = "0x38E35d92E6Bfc6787272A62345856B13eA12130a"
+VEBTC_PROXY = (
+    os.getenv("VEBTC_PROXY_ADDRESS", "").strip()
+    or (_MATSNET_VEBTC if _NETWORK.name == network.TESTNET else "")
+)
 OPERATOR_PK = os.getenv("AGENT_OPERATOR_PRIVATE_KEY", "")
 # Mezo BTC ERC20 precompile (public address, not a secret).
 BTC_TOKEN_ADDRESS = "0x7b7C000000000000000000000000000000000000"

@@ -25,6 +25,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy import (
     Boolean,
     DateTime,
+    Float,
     Integer,
     String,
     create_engine,
@@ -77,6 +78,15 @@ class AuthChallenge(Base):
     issued_at: Mapped[int] = mapped_column(Integer)
     expires_at: Mapped[int] = mapped_column(Integer)
     message: Mapped[str] = mapped_column(String(1024))
+
+
+class DelegatedVoteCooldown(Base):
+    """Per-user throttle for /agent/execute_delegated. Shared across replicas."""
+
+    __tablename__ = "delegated_vote_cooldowns"
+
+    address: Mapped[str] = mapped_column(String(42), primary_key=True)
+    voted_at: Mapped[float] = mapped_column(Float)
 
 
 _engine = None
@@ -318,6 +328,53 @@ def consume_auth_challenge(address: str) -> Optional[dict[str, Any]]:
         session.delete(row)
         session.commit()
         return data
+
+
+def delegated_vote_seconds_remaining(
+    address: str, cooldown_seconds: int
+) -> Optional[int]:
+    """
+    Seconds left before another delegated vote is allowed, or None if clear.
+
+    Expired rows are deleted on read so the table does not grow without bound.
+    """
+    if cooldown_seconds <= 0:
+        return None
+    key = normalize(address)
+    now = time.time()
+    with Session(engine()) as session:
+        row = session.get(DelegatedVoteCooldown, key)
+        if row is None:
+            return None
+        remaining = cooldown_seconds - int(now - row.voted_at)
+        if remaining <= 0:
+            session.delete(row)
+            session.commit()
+            return None
+        return remaining
+
+
+def record_delegated_vote(address: str) -> None:
+    """Mark a delegated vote as in-flight. Recorded before broadcast."""
+    key = normalize(address)
+    now = time.time()
+    with Session(engine()) as session:
+        row = session.get(DelegatedVoteCooldown, key)
+        if row is None:
+            session.add(DelegatedVoteCooldown(address=key, voted_at=now))
+        else:
+            row.voted_at = now
+        session.commit()
+
+
+def clear_delegated_vote_cooldown(address: str) -> None:
+    """Drop cooldown after a failed vote so the caller can retry."""
+    key = normalize(address)
+    with Session(engine()) as session:
+        row = session.get(DelegatedVoteCooldown, key)
+        if row is not None:
+            session.delete(row)
+            session.commit()
 
 
 def reset_for_tests() -> None:

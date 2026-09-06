@@ -7,7 +7,7 @@ const FEATURES = [
   },
   {
     title: "Compare & decide",
-    body: "Scored lock options with pros, cons, and visible rationale—keyword or LLM-classified intent.",
+    body: "Scored lock options with pros, cons, and visible rationale. Keyword or LLM-classified intent.",
   },
   {
     title: "Execute & explain",

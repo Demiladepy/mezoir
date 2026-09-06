@@ -131,3 +131,17 @@ def test_admin_stats_returns_usage_with_the_admin_key(monkeypatch):
     res = client.get("/admin/stats", headers={"X-Admin-Key": "test-admin-key"})
     assert res.status_code == 200
     assert res.json()["total_users"] == 1
+
+
+def test_delegated_vote_cooldown_blocks_then_clears():
+    users.record_delegated_vote(A)
+    assert users.delegated_vote_seconds_remaining(A, 30) is not None
+    assert users.delegated_vote_seconds_remaining(A, 0) is None
+
+
+def test_delegated_vote_cooldown_expires(monkeypatch):
+    base = 1_000_000.0
+    monkeypatch.setattr("app.services.users.time.time", lambda: base)
+    users.record_delegated_vote(A)
+    monkeypatch.setattr("app.services.users.time.time", lambda: base + 31)
+    assert users.delegated_vote_seconds_remaining(A, 30) is None

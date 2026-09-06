@@ -1,3 +1,4 @@
+import { authHeaders } from "@/lib/auth";
 import { AGENT_URL } from "@/lib/agent-url";
 
 /** One transaction for the connected wallet to sign. Mirrors agent transactions.py. */
@@ -50,6 +51,34 @@ export interface PlanResponse {
   explanation: string;
 }
 
+export interface DelegatedReady {
+  ready: boolean;
+  network: string;
+  chain_id: number;
+  vebtc_proxy: string | null;
+  vemezo_proxy: string | null;
+  operator_address: string | null;
+  voter_address: string;
+  gauge_strategy: string;
+  target_gauge: string | null;
+  vote_broadcast_ready: boolean | null;
+  issues: string[];
+}
+
+export async function fetchDelegatedReady(
+  vote = false,
+  signal?: AbortSignal,
+): Promise<DelegatedReady> {
+  const res = await fetch(
+    `${AGENT_URL}/agent/ready/delegated${vote ? "?vote=true" : ""}`,
+    { signal, headers: authHeaders() },
+  );
+  if (!res.ok) {
+    throw new Error(`readiness check failed (${res.status})`);
+  }
+  return (await res.json()) as DelegatedReady;
+}
+
 export async function fetchPlan(params: {
   intent: string;
   amountBtc: number;
@@ -58,7 +87,7 @@ export async function fetchPlan(params: {
 }): Promise<PlanResponse> {
   const res = await fetch(`${AGENT_URL}/agent/plan`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...authHeaders() },
     body: JSON.stringify({
       intent: params.intent,
       amount_btc: params.amountBtc,
@@ -85,7 +114,11 @@ export interface DelegatedVoteResult {
   token_id: number;
   weight_wei: string;
   gauge_name: string | null;
+  gauge_address?: string | null;
+  gauge_reason?: string | null;
   tx_hash: string;
+  poke_tx_hash?: string | null;
+  poke_error?: string | null;
   block_number: number | null;
   explorer_url: string;
 }
@@ -106,7 +139,7 @@ export async function executeDelegated(params: {
 }): Promise<DelegatedVoteResult> {
   const res = await fetch(`${AGENT_URL}/agent/execute_delegated`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...authHeaders() },
     body: JSON.stringify({
       user_address: params.userAddress,
       ...(params.tokenId != null ? { token_id: params.tokenId } : {}),
@@ -138,4 +171,9 @@ export function signableTransactions(
   return plan.flatMap((step) =>
     step.signer === "user" ? step.transactions.map((tx) => ({ tx, step })) : [],
   );
+}
+
+/** True when the plan ends with an agent vote step (full delegated flow). */
+export function planIncludesDelegatedVote(plan: PlanStep[]): boolean {
+  return plan.some((s) => s.action === "vote_gauge" && s.signer === "agent");
 }
