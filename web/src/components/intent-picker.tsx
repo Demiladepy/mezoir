@@ -552,7 +552,10 @@ export function IntentPicker() {
       </div>
 
       {mode === "self" && (
-        <div className="p-8 lg:p-10">
+        <div className="border-t border-[#e5e5e5] bg-white p-8 lg:p-10">
+          <p className="mb-4 text-xs font-medium uppercase tracking-[0.12em] text-[#737373]">
+            User-owned path
+          </p>
           <AgentPlan intent={intent} amountBtc={amountBtc} />
         </div>
       )}

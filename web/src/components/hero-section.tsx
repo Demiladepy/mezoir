@@ -1,5 +1,6 @@
 import { MezoVideo } from "@/components/mezo-video";
 import { Reveal } from "@/components/motion";
+import { MEZO_NETWORK } from "@/lib/network";
 
 function scrollToAgent() {
   document.getElementById("run-agent")?.scrollIntoView({ behavior: "smooth" });
@@ -30,8 +31,9 @@ export function HeroSection() {
               of ve strategy.
             </h1>
             <p className="mt-6 text-lg leading-relaxed text-[#525252]">
-              Mezoir reads chain state, compares lock paths, and executes on
-              testnet, with a plain-English audit trail your team can trust.
+              Mezoir reads chain state, compares lock paths, and executes on{" "}
+              {MEZO_NETWORK.name}, with a plain-English audit trail your team can
+              trust.
             </p>
 
             <div className="mt-8 flex flex-wrap items-center gap-3">
