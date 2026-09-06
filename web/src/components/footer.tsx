@@ -79,6 +79,9 @@ export function Footer() {
               <FooterLink href="https://github.com/Demiladepy/mezoir">
                 GitHub
               </FooterLink>
+              <FooterLink href="https://github.com/Demiladepy/mezoir/tree/main/docs">
+                Docs
+              </FooterLink>
               <FooterLink href="https://mezo.org/docs/">Mezo Docs</FooterLink>
               <FooterLink href={EXPLORER_BASE}>
                 Mezo Testnet Explorer

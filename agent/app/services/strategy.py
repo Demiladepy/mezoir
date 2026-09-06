@@ -143,7 +143,7 @@ def select_actions_with_decisions(
                     "token_id": "__POST_LOCK_MEZO__",
                     "weight": DEFAULT_VOTE_WEIGHT_WEI,
                 },
-                "rationale": "Casting governance votes with the new veMEZO position to direct emissions and earn boosted rewards",
+                "rationale": "Directing veMEZO voting power to a boost gauge to earn posted incentives; matched veBTC holders receive the boost",
             }
         )
     return {
@@ -206,7 +206,7 @@ def explain_plan(actions: list[dict], intent: Intent) -> str:
     if any(a.get("type") == "vote_gauge" for a in actions):
         tail = (
             ", register itself as the allowed manager of that position, and cast a "
-            "gauge vote with it to direct emissions on your behalf."
+            "boost-gauge vote with it to earn posted incentives on your behalf."
         )
     return prefix + step + tail
 

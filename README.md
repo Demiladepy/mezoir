@@ -19,6 +19,7 @@ Mezo Hackathon 2026 · MEZO Track
 
 - [What it does](#what-it-does)
 - [System design](#system-design)
+- [Documentation](#documentation)
 - [Repo map](#repo-map)
 - [Quick start](#quick-start)
 - [API surface](#api-surface)
@@ -91,7 +92,19 @@ flowchart TB
 | **Web** | UI, wallet connect, live dashboard, SSE consumer |
 | **Agent** | Intent parse, strategy, LLM rationale, tx execution |
 | **Goldsky** | Fast dashboard aggregates (RPC fallback if unset) |
-| **Contracts** | Canonical veBTC (`0x38E3…130a`), canonical veMEZO (`0xaCE8…111b`), MockGauge (`0x6E60…bc40`) on Matsnet |
+| **Contracts** | Canonical veBTC + veMEZO on Matsnet; real Mezo Voter for veMEZO boost gauges (MockGauge retained in subgraph for legacy votes) |
+
+---
+
+## Documentation
+
+| Doc | For |
+|-----|-----|
+| [docs/USER-GUIDE.md](docs/USER-GUIDE.md) | Wallet users — My wallet vs demo path, signing order, troubleshooting |
+| [docs/RUNBOOK.md](docs/RUNBOOK.md) | Operators — Render/Vercel env, readiness check, mainnet flip, subgraph |
+| [docs/system-design.excalidraw](docs/system-design.excalidraw) | Engineers — architecture diagram |
+
+Protocol mechanics (veMEZO, boost gauges, poke) live in [Mezo's docs](https://mezo.org/docs/). Mezoir docs cover this product only.
 
 ---
 
@@ -190,6 +203,9 @@ cp .env.example .env
 | `GET` | `/health` | Liveness |
 | `GET` | `/agent/dashboard` | Live positions (Goldsky → RPC fallback); `?address=` to scope to a wallet |
 | `GET` | `/agent/execute_stream` | **SSE** — full intent run (operator-signed) |
+| `GET` | `/agent/ready/delegated` | Preflight for v0.2 path (`?vote=true` checks operator key) |
+| `POST` | `/agent/auth/challenge` | Wallet sign-in — issue challenge |
+| `POST` | `/agent/auth/verify` | Wallet sign-in — exchange signature for JWT |
 | `POST` | `/agent/plan` | Decide actions, return **unsigned** txs for the user to sign |
 | `POST` | `/agent/execute_delegated` | Agent casts the gauge vote on a position the user owns |
 | `GET` | `/agent/lock/{id}` | veBTC lock read |
@@ -209,7 +225,7 @@ cp .env.example .env
 | Frontend | Vite, React 18, Tailwind, Mezo Passport, RainbowKit |
 | Agent | Python 3.11, FastAPI, web3.py v7, Anthropic Claude SDK |
 | Indexing | Goldsky subgraph (`mezoir-subgraph/`) |
-| Chain | Mezo testnet — canonical veBTC + veMEZO, MockGauge (real Mezo gauge integration scaffolded for v0.2) |
+| Chain | Mezo testnet — canonical veBTC + veMEZO, real Voter for boost gauges |
 | Deploy | Vercel (web) · Render (agent) |
 
 ---
