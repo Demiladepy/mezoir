@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useAccount } from "wagmi";
 import { AGENT_URL } from "@/lib/agent-url";
 import { authHeaders } from "@/lib/auth";
+import { POSITIONS_UPDATED } from "@/lib/events";
 import { EXPLORER_BASE } from "@/lib/network";
 
 const EXPLORER = EXPLORER_BASE;
@@ -112,36 +113,32 @@ function RecentActivityPanel() {
   const [fetching, setFetching] = useState(false);
   const [secondsAgo, setSecondsAgo] = useState(0);
 
-  useEffect(() => {
-    let cancelled = false;
-
-    const fetchActivity = async () => {
-      setFetching(true);
-      try {
-        const res = await fetch(`${AGENT_URL}/agent/activity`);
-        if (!res.ok) throw new Error(`${res.status}`);
-        const json = (await res.json()) as ActivityData;
-        if (!cancelled) {
-          setActivity(json);
-          setLastUpdated(new Date());
-        }
-      } catch {
-        if (!cancelled) {
-          setActivity({ locks: [], votes: [] });
-          setLastUpdated(new Date());
-        }
-      } finally {
-        if (!cancelled) setFetching(false);
-      }
-    };
-
-    fetchActivity();
-    const interval = setInterval(fetchActivity, 10000);
-    return () => {
-      cancelled = true;
-      clearInterval(interval);
-    };
+  const fetchActivity = useCallback(async () => {
+    setFetching(true);
+    try {
+      const res = await fetch(`${AGENT_URL}/agent/activity`);
+      if (!res.ok) throw new Error(`${res.status}`);
+      const json = (await res.json()) as ActivityData;
+      setActivity(json);
+      setLastUpdated(new Date());
+    } catch {
+      setActivity({ locks: [], votes: [] });
+      setLastUpdated(new Date());
+    } finally {
+      setFetching(false);
+    }
   }, []);
+
+  useEffect(() => {
+    void fetchActivity();
+    const interval = setInterval(fetchActivity, 10000);
+    const onUpdated = () => void fetchActivity();
+    window.addEventListener(POSITIONS_UPDATED, onUpdated);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener(POSITIONS_UPDATED, onUpdated);
+    };
+  }, [fetchActivity]);
 
   useEffect(() => {
     if (!lastUpdated) return;
@@ -356,38 +353,37 @@ export function Dashboard() {
   const [error, setError] = useState<string | null>(null);
   const { address } = useAccount();
 
-  useEffect(() => {
-    // Scope to the connected wallet so a user who signed their own lock sees their
-    // own position. With no wallet connected this falls back to the agent's.
+  const fetchDashboard = useCallback(async () => {
     const url = address
       ? `${AGENT_URL}/agent/dashboard?address=${address}`
       : `${AGENT_URL}/agent/dashboard`;
+    try {
+      const res = await fetch(url, { headers: authHeaders() });
+      if (!res.ok) throw new Error(`${res.status}`);
+      const json = (await res.json()) as DashboardData;
+      setData(json);
+      setError(null);
+    } catch {
+      setError("Couldn't reach agent");
+    }
+  }, [address]);
 
+  useEffect(() => {
     let cancelled = false;
-    const fetchData = async () => {
-      try {
-        // When signed in the agent scopes to the token's address and ignores
-        // the query param, so one user cannot request another's positions.
-        const res = await fetch(url, { headers: authHeaders() });
-        if (!res.ok) throw new Error(`${res.status}`);
-        const json = (await res.json()) as DashboardData;
-        if (cancelled) return;
-        setData(json);
-        setError(null);
-      } catch {
-        if (!cancelled) setError("Couldn't reach agent");
-      }
+    const run = async () => {
+      await fetchDashboard();
+      if (cancelled) return;
     };
-
-    fetchData();
-    const interval = setInterval(fetchData, 15000);
+    void run();
+    const interval = setInterval(fetchDashboard, 15000);
+    const onUpdated = () => void fetchDashboard();
+    window.addEventListener(POSITIONS_UPDATED, onUpdated);
     return () => {
-      // Without this, a response for the previous address can land after the switch
-      // and overwrite the new wallet's positions.
       cancelled = true;
       clearInterval(interval);
+      window.removeEventListener(POSITIONS_UPDATED, onUpdated);
     };
-  }, [address]);
+  }, [fetchDashboard]);
 
   return (
     <>

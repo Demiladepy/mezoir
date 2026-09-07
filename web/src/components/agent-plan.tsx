@@ -4,6 +4,7 @@ import { useAccount, useConfig, useSendTransaction, useSwitchChain } from "wagmi
 import { waitForTransactionReceipt } from "wagmi/actions";
 
 import { MEZO_CHAIN_ID, MEZO_NETWORK, explorerTxUrl } from "@/lib/network";
+import { notifyPositionsUpdated } from "@/lib/events";
 import { useSession } from "@/components/sign-in";
 import {
   executeDelegated,
@@ -172,6 +173,7 @@ export function AgentPlan({
         setVoteRetrying(false);
       }
       setPhase("done");
+      notifyPositionsUpdated();
     },
     [address, plan],
   );
@@ -222,12 +224,18 @@ export function AgentPlan({
       await castDelegatedVote(mezoTokenId);
     } else {
       setPhase("done");
+      notifyPositionsUpdated();
     }
   }, [txs, sendTransactionAsync, config, update, plan, castDelegatedVote]);
 
   const agentSteps = useMemo(
     () => plan?.plan.filter((s) => s.signer === "agent") ?? [],
     [plan],
+  );
+
+  const includesMezoLock = useMemo(
+    () => txs.some((t) => t.action === "lock_mezo"),
+    [txs],
   );
 
   if (!isConnected) {
@@ -349,6 +357,13 @@ export function AgentPlan({
           <p className="mt-5 text-sm leading-relaxed text-[#525252]">
             {plan.explanation}
           </p>
+
+          {includesMezoLock && (
+            <p className="mt-3 rounded-2xl bg-[#fafafa] px-4 py-3 text-xs text-[#525252]">
+              MEZO lock size is currently fixed at 0.001 MEZO per plan. Ensure your
+              wallet holds at least that amount plus gas (BTC on Mezo).
+            </p>
+          )}
 
           <ol className="mt-5 space-y-3">
             {txs.map((entry, i) => (

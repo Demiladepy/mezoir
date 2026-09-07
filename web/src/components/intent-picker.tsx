@@ -528,7 +528,7 @@ export function IntentPicker() {
           <p className="text-xs leading-relaxed text-[#737373]">
             {mode === "agent"
               ? "Runs on the shared demo wallet. Positions belong to the agent, not to you."
-              : "The agent plans, you sign. Positions are minted to your wallet."}
+              : "The agent plans, you sign. Sign in above first, then build a plan here."}
           </p>
         </div>
 
