@@ -160,6 +160,18 @@ def delegated_ready(vote: bool = False, user: str | None = None) -> dict:
     return delegated.readiness(require_vote=vote, user_address=user)
 
 
+@app.get("/agent/ready/subgraph")
+def subgraph_ready() -> dict:
+    """Goldsky subgraph sync health for dashboard and activity feeds."""
+    status = goldsky.subgraph_health()
+    status["ready"] = bool(
+        status.get("configured")
+        and status.get("reachable")
+        and status.get("has_indexing_errors") is not True
+    )
+    return status
+
+
 @app.post("/echo")
 def echo(payload: dict[str, str]) -> dict[str, str]:
     text = payload.get("text", "")

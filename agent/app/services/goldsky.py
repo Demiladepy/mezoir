@@ -11,6 +11,60 @@ from web3 import Web3
 SUBGRAPH_URL = os.getenv("GOLDSKY_SUBGRAPH_URL", "").strip()
 
 
+def subgraph_health() -> dict[str, Any]:
+    """
+    Lightweight Goldsky health probe. Used by /agent/ready/subgraph and audit.py.
+    """
+    if not SUBGRAPH_URL:
+        return {
+            "configured": False,
+            "reachable": False,
+            "block_number": None,
+            "has_indexing_errors": None,
+            "error": "GOLDSKY_SUBGRAPH_URL is not set",
+        }
+
+    query = "{ _meta { block { number } hasIndexingErrors } }"
+    try:
+        response = requests.post(
+            SUBGRAPH_URL,
+            json={"query": query},
+            timeout=15,
+            headers={"Content-Type": "application/json"},
+        )
+        response.raise_for_status()
+        body = response.json()
+        if body.get("errors"):
+            return {
+                "configured": True,
+                "reachable": False,
+                "block_number": None,
+                "has_indexing_errors": None,
+                "error": str(body["errors"]),
+            }
+        meta = (body.get("data") or {}).get("_meta") or {}
+        block_raw = (meta.get("block") or {}).get("number")
+        try:
+            block_number = int(block_raw) if block_raw is not None else None
+        except (TypeError, ValueError):
+            block_number = None
+        return {
+            "configured": True,
+            "reachable": True,
+            "block_number": block_number,
+            "has_indexing_errors": meta.get("hasIndexingErrors"),
+            "error": None,
+        }
+    except Exception as e:
+        return {
+            "configured": True,
+            "reachable": False,
+            "block_number": None,
+            "has_indexing_errors": None,
+            "error": str(e),
+        }
+
+
 def try_dashboard_from_subgraph(operator_address: str) -> dict[str, Any] | None:
     """
     Query Goldsky for operator positions and recent votes. Returns a dict aligned with

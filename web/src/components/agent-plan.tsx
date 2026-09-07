@@ -4,6 +4,7 @@ import { useAccount, useConfig, useSendTransaction, useSwitchChain } from "wagmi
 import { waitForTransactionReceipt } from "wagmi/actions";
 
 import { MEZO_CHAIN_ID, MEZO_NETWORK, explorerTxUrl } from "@/lib/network";
+import { useSession } from "@/components/sign-in";
 import {
   executeDelegated,
   fetchDelegatedReady,
@@ -80,6 +81,7 @@ export function AgentPlan({
   amountBtc: number;
 }) {
   const { address, isConnected, chain } = useAccount();
+  const { user, checked, start, busy: signingIn } = useSession();
   const { switchChain, isPending: switching } = useSwitchChain();
   const { sendTransactionAsync } = useSendTransaction();
   const config = useConfig();
@@ -100,7 +102,7 @@ export function AgentPlan({
   const wrongChain = isConnected && chain?.id !== MEZO_CHAIN_ID;
 
   useEffect(() => {
-    if (!address || wrongChain) {
+    if (!address || wrongChain || !user) {
       setReadiness(null);
       setReadinessError(null);
       return;
@@ -118,10 +120,10 @@ export function AgentPlan({
         }
       });
     return () => controller.abort();
-  }, [address, wrongChain]);
+  }, [address, wrongChain, user]);
 
   const handlePlan = useCallback(async () => {
-    if (!address) return;
+    if (!address || !user) return;
     setPhase("planning");
     setError(null);
     setPlan(null);
@@ -236,6 +238,36 @@ export function AgentPlan({
     );
   }
 
+  if (!checked) {
+    return (
+      <div className="mezo-card px-8 py-6 text-sm text-[#737373]">
+        Loading session…
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <div className="mezo-card px-8 py-6">
+        <h3 className="text-base font-semibold text-black">Sign in first</h3>
+        <p className="mt-2 text-sm text-[#737373]">
+          The user-owned path needs a signed session so the agent knows whose wallet to
+          plan for and can cast the delegated vote afterward.
+        </p>
+        <button
+          type="button"
+          onClick={() => start()}
+          disabled={signingIn}
+          className="mt-4 rounded-2xl bg-black px-5 py-2.5 text-sm font-medium text-white disabled:opacity-50"
+        >
+          {signingIn ? "Check your wallet…" : "Sign in"}
+        </button>
+      </div>
+    );
+  }
+
+  const agentNotReady = readiness !== null && !readiness.ready;
+
   return (
     <div className="mezo-card px-8 py-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -257,10 +289,28 @@ export function AgentPlan({
         ) : (
           <button
             onClick={handlePlan}
-            disabled={phase === "planning" || phase === "signing"}
+            disabled={
+              phase === "planning" ||
+              phase === "signing" ||
+              agentNotReady ||
+              readiness === null
+            }
             className="rounded-2xl bg-black px-5 py-2.5 text-sm font-medium text-white disabled:opacity-50"
+            title={
+              agentNotReady
+                ? "Agent is not ready for delegated votes"
+                : readiness === null
+                  ? "Checking agent readiness…"
+                  : undefined
+            }
           >
-            {phase === "planning" ? "Planning…" : plan ? "Re-plan" : "Build plan"}
+            {phase === "planning"
+              ? "Planning…"
+              : readiness === null
+                ? "Checking…"
+                : plan
+                  ? "Re-plan"
+                  : "Build plan"}
           </button>
         )}
       </div>

@@ -18,6 +18,11 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+try:
+    import requests
+except ImportError:
+    requests = None  # type: ignore
+
 DEFAULT_BASE = os.getenv("AGENT_URL", "https://mezoir-1.onrender.com")
 
 
@@ -92,6 +97,57 @@ def main() -> int:
     except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as e:
         print(f"FAIL: readiness check: {e}")
         return 1
+
+    print("\n=== Subgraph health ===")
+    subgraph_url = os.getenv("GOLDSKY_SUBGRAPH_URL", "").strip()
+    if not subgraph_url:
+        try:
+            from dotenv import load_dotenv
+
+            load_dotenv(
+                os.path.join(
+                    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                    ".env",
+                )
+            )
+            subgraph_url = os.getenv("GOLDSKY_SUBGRAPH_URL", "").strip()
+        except ImportError:
+            pass
+
+    if subgraph_url and requests is not None:
+        try:
+            resp = requests.post(
+                subgraph_url,
+                json={"query": "{ _meta { block { number } hasIndexingErrors } }"},
+                timeout=20,
+                headers={"Content-Type": "application/json"},
+            )
+            resp.raise_for_status()
+            meta = (resp.json().get("data") or {}).get("_meta") or {}
+            block = (meta.get("block") or {}).get("number")
+            indexing_errors = meta.get("hasIndexingErrors")
+            print(json.dumps({"block_number": block, "has_indexing_errors": indexing_errors}, indent=2))
+            if indexing_errors is True:
+                failed = True
+                print("\nFAIL: subgraph reports indexing errors")
+            else:
+                print("\nOK: subgraph reachable")
+        except Exception as e:
+            failed = True
+            print(f"FAIL: subgraph query: {e}")
+    else:
+        try:
+            remote = _get(f"{base}/agent/ready/subgraph")
+            print(json.dumps(remote, indent=2, default=str))
+            if remote.get("configured") and not remote.get("ready"):
+                failed = True
+                print("\nFAIL: subgraph not healthy on agent")
+            elif remote.get("ready"):
+                print("\nOK: subgraph healthy on agent")
+            else:
+                print("\nWARN: subgraph not configured on agent (RPC fallback only)")
+        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as e:
+            print(f"WARN: could not query agent subgraph endpoint: {e}")
 
     return 1 if failed else 0
 
