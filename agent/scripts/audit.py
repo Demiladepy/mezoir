@@ -14,9 +14,9 @@ import json
 import os
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.parse
-import urllib.request
 
 try:
     import requests
@@ -24,12 +24,55 @@ except ImportError:
     requests = None  # type: ignore
 
 DEFAULT_BASE = os.getenv("AGENT_URL", "https://mezoir-1.onrender.com")
+DEFAULT_RETRIES = 3
+RETRY_SLEEP_SECONDS = 20
 
 
-def _get(url: str) -> dict:
-    req = urllib.request.Request(url, headers={"Accept": "application/json"})
-    with urllib.request.urlopen(req, timeout=90) as resp:
-        return json.loads(resp.read().decode())
+def _get_json(url: str, *, timeout: int = 120, retries: int = DEFAULT_RETRIES) -> dict:
+    """GET JSON with retries for Render cold starts."""
+    last_error: Exception | None = None
+    for attempt in range(retries):
+        try:
+            if requests is not None:
+                resp = requests.get(
+                    url,
+                    timeout=timeout,
+                    headers={"Accept": "application/json"},
+                )
+                resp.raise_for_status()
+                return resp.json()
+            import urllib.request
+
+            req = urllib.request.Request(url, headers={"Accept": "application/json"})
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return json.loads(resp.read().decode())
+        except Exception as e:
+            last_error = e
+            if attempt < retries - 1:
+                print(
+                    f"  attempt {attempt + 1}/{retries} failed ({e}); "
+                    f"retrying in {RETRY_SLEEP_SECONDS}s…"
+                )
+                time.sleep(RETRY_SLEEP_SECONDS)
+    assert last_error is not None
+    raise last_error
+
+
+def _subgraph_probe(url: str) -> dict:
+    if requests is None:
+        raise RuntimeError("requests is required for subgraph probe")
+    resp = requests.post(
+        url,
+        json={"query": "{ _meta { block { number } hasIndexingErrors } }"},
+        timeout=30,
+        headers={"Content-Type": "application/json"},
+    )
+    resp.raise_for_status()
+    meta = (resp.json().get("data") or {}).get("_meta") or {}
+    return {
+        "block_number": (meta.get("block") or {}).get("number"),
+        "has_indexing_errors": meta.get("hasIndexingErrors"),
+    }
 
 
 def main() -> int:
@@ -49,6 +92,12 @@ def main() -> int:
         action="store_true",
         help="Skip offline pytest (live checks only)",
     )
+    parser.add_argument(
+        "--retries",
+        type=int,
+        default=DEFAULT_RETRIES,
+        help=f"HTTP retries for cold-start hosts (default: {DEFAULT_RETRIES})",
+    )
     args = parser.parse_args()
     base = args.base.rstrip("/")
     failed = False
@@ -67,38 +116,79 @@ def main() -> int:
 
     print("=== Live health ===")
     try:
-        health = _get(f"{base}/health")
+        health = _get_json(f"{base}/health", retries=args.retries)
         print(json.dumps(health, indent=2))
         if health.get("status") != "ok":
             failed = True
-    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as e:
+            print("\nFAIL: health status not ok")
+        else:
+            print("\nOK: health")
+    except Exception as e:
         print(f"FAIL: health check: {e}")
         return 1
 
-    print("\n=== Delegated readiness (vote=true) ===")
-    params: dict[str, str] = {"vote": "true"}
+    print("\n=== Full readiness (/agent/ready) ===")
+    params: dict[str, str] = {}
     if args.user:
         params["user"] = args.user
-    ready_url = f"{base}/agent/ready/delegated?{urllib.parse.urlencode(params)}"
+    ready_url = f"{base}/agent/ready"
+    if params:
+        ready_url += "?" + urllib.parse.urlencode(params)
     try:
-        ready = _get(ready_url)
+        ready = _get_json(ready_url, retries=1)
+    except Exception as first_err:
+        # Older deployments only expose delegated + subgraph endpoints.
+        if "404" not in str(first_err):
+            print(f"FAIL: full readiness: {first_err}")
+            return 1
+        print("  /agent/ready not deployed yet; falling back to split checks")
+        ready = None
+
+    if ready is not None:
         print(json.dumps(ready, indent=2, default=str))
         if not ready.get("ready"):
             failed = True
-            print("\nFAIL: delegated path not ready")
+            print("\nFAIL: full readiness check")
+            for issue in ready.get("issues") or []:
+                print(f"  - {issue}")
         else:
-            print("\nOK: delegated path ready")
-            preview = ready.get("gauge_preview")
-            if args.user and preview and not preview.get("gauge"):
-                print(
-                    "WARN: no gauge selected for user; set MEZO_TARGET_GAUGE_ADDRESS "
-                    "before live vote"
-                )
-    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as e:
-        print(f"FAIL: readiness check: {e}")
-        return 1
+            print("\nOK: full readiness")
+    else:
+        del_params = {"vote": "true", **params}
+        delegated_url = (
+            f"{base}/agent/ready/delegated?{urllib.parse.urlencode(del_params)}"
+        )
+        try:
+            delegated_body = _get_json(delegated_url, retries=args.retries)
+            print("delegated:", json.dumps(delegated_body, indent=2, default=str))
+            if not delegated_body.get("ready"):
+                failed = True
+                print("\nFAIL: delegated path not ready")
+            else:
+                print("\nOK: delegated path ready")
+        except Exception as e:
+            print(f"FAIL: delegated readiness: {e}")
+            return 1
 
-    print("\n=== Subgraph health ===")
+        try:
+            subgraph_body = _get_json(
+                f"{base}/agent/ready/subgraph", retries=args.retries
+            )
+            print("subgraph:", json.dumps(subgraph_body, indent=2, default=str))
+            if subgraph_body.get("configured") and not subgraph_body.get("ready"):
+                failed = True
+                print("\nFAIL: subgraph not healthy on agent")
+            elif subgraph_body.get("ready"):
+                print("\nOK: subgraph healthy on agent")
+            else:
+                print("\nWARN: subgraph not configured on agent")
+        except Exception as e:
+            if "404" in str(e):
+                print("WARN: /agent/ready/subgraph not deployed; use direct probe below")
+            else:
+                print(f"WARN: subgraph agent check: {e}")
+
+    print("\n=== Subgraph direct probe ===")
     subgraph_url = os.getenv("GOLDSKY_SUBGRAPH_URL", "").strip()
     if not subgraph_url:
         try:
@@ -116,40 +206,25 @@ def main() -> int:
 
     if subgraph_url and requests is not None:
         try:
-            resp = requests.post(
-                subgraph_url,
-                json={"query": "{ _meta { block { number } hasIndexingErrors } }"},
-                timeout=20,
-                headers={"Content-Type": "application/json"},
-            )
-            resp.raise_for_status()
-            meta = (resp.json().get("data") or {}).get("_meta") or {}
-            block = (meta.get("block") or {}).get("number")
-            indexing_errors = meta.get("hasIndexingErrors")
-            print(json.dumps({"block_number": block, "has_indexing_errors": indexing_errors}, indent=2))
-            if indexing_errors is True:
+            meta = _subgraph_probe(subgraph_url)
+            print(json.dumps(meta, indent=2))
+            if meta.get("has_indexing_errors") is True:
                 failed = True
-                print("\nFAIL: subgraph reports indexing errors")
+                print("\nFAIL: subgraph indexing errors")
             else:
-                print("\nOK: subgraph reachable")
+                print("\nOK: subgraph direct probe")
         except Exception as e:
             failed = True
-            print(f"FAIL: subgraph query: {e}")
+            print(f"FAIL: subgraph direct probe: {e}")
     else:
-        try:
-            remote = _get(f"{base}/agent/ready/subgraph")
-            print(json.dumps(remote, indent=2, default=str))
-            if remote.get("configured") and not remote.get("ready"):
-                failed = True
-                print("\nFAIL: subgraph not healthy on agent")
-            elif remote.get("ready"):
-                print("\nOK: subgraph healthy on agent")
-            else:
-                print("\nWARN: subgraph not configured on agent (RPC fallback only)")
-        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as e:
-            print(f"WARN: could not query agent subgraph endpoint: {e}")
+        print("SKIP: GOLDSKY_SUBGRAPH_URL unset locally (agent subgraph check above)")
 
-    return 1 if failed else 0
+    print("\n=== Summary ===")
+    if failed:
+        print("AUDIT FAILED — fix issues above before live users")
+        return 1
+    print("AUDIT PASSED")
+    return 0
 
 
 if __name__ == "__main__":

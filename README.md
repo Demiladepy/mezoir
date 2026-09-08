@@ -203,6 +203,7 @@ cp .env.example .env
 | `GET` | `/health` | Liveness |
 | `GET` | `/agent/dashboard` | Live positions (Goldsky → RPC fallback); `?address=` to scope to a wallet |
 | `GET` | `/agent/execute_stream` | **SSE** — full intent run (operator-signed) |
+| `GET` | `/agent/ready` | **Full audit** — delegated path + subgraph sync |
 | `GET` | `/agent/ready/subgraph` | Goldsky sync health (`block_number`, indexing errors) |
 | `GET` | `/agent/ready/delegated` | Preflight (`?vote=true` for chain checks; `?user=0x…` for gauge preview) |
 | `POST` | `/agent/execute_delegated` | Agent vote+poke on user-owned position (`poke_only: true` retries poke) |

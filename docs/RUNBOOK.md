@@ -54,18 +54,19 @@ VITE_WALLETCONNECT_PROJECT_ID=<Reown Cloud>
 ### Readiness check
 
 ```bash
-curl -s "https://mezoir-1.onrender.com/agent/ready/delegated?vote=true&user=0xYourWallet"
+curl -s "https://mezoir-1.onrender.com/agent/ready"
+curl -s "https://mezoir-1.onrender.com/agent/ready?user=0xYourWallet"
 ```
 
-Full audit (offline tests + live readiness):
+Full audit (offline tests + live checks, retries Render cold starts):
 
 ```bash
 cd agent
 python scripts/audit.py
-python scripts/audit.py --base https://mezoir-1.onrender.com --user 0xYourWallet
+python scripts/audit.py --base https://mezoir-1.onrender.com --user 0xYourWallet --retries 4
 ```
 
-Expect `"ready": true` before inviting users to the delegated path.
+Expect `"ready": true` and `AUDIT PASSED` before inviting users to the delegated path.
 
 ### Live delegated vote audit
 

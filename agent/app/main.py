@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 
 from app.services import (
     accounts,
+    audit as audit_service,
     auth,
     delegated,
     goldsky,
@@ -147,6 +148,16 @@ echo_flow = graph.compile()
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+@app.get("/agent/ready")
+def full_ready(user: str | None = None) -> dict:
+    """
+    Full production audit: delegated vote path + subgraph sync.
+
+    Optional `?user=0x...` previews gauge selection for that wallet.
+    """
+    return audit_service.full_readiness(user_address=user)
 
 
 @app.get("/agent/ready/delegated")
