@@ -70,7 +70,7 @@ export function TrustBar() {
     <section className="border-b border-[#e5e5e5]/80 bg-[#F9F6F0] py-10">
       <div className="mx-auto max-w-7xl px-6 lg:px-12">
         <p className="text-center text-xs font-medium uppercase tracking-[0.12em] text-[#737373]">
-          Built for the Mezo Bitcoin Hackathon · Infrastructure partners
+          Built on Mezo · Infrastructure partners
         </p>
 
         <div className="mezo-marquee relative mt-8">

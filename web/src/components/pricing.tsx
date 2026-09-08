@@ -19,8 +19,8 @@ const PRO_FEATURES = [
 
 const FAQ = [
   {
-    q: "Why is Mezoir free during the hackathon?",
-    a: "Mezoir is built for the 2026 Mezo Bitcoin Hackathon and is in active development. The Pro tier launches post-mainnet, when MEZO/BTC yield strategies are live and the agent has a track record of cost-effective execution.",
+    q: "Why is Mezoir free right now?",
+    a: "Mezoir is in active development on Mezo testnet. The Pro tier launches after mainnet, when MEZO and BTC yield strategies are live and the agent has a track record of cost-effective execution.",
   },
   {
     q: "Is my wallet safe?",
