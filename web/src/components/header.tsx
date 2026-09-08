@@ -10,6 +10,65 @@ const NAV = [
   { label: "GitHub", href: "https://github.com/Demiladepy/mezoir", external: true },
 ] as const;
 
+const pillButtonClass = "mezo-cta-primary whitespace-nowrap";
+
+function WalletButton() {
+  return (
+    <ConnectButton.Custom>
+      {({
+        account,
+        chain,
+        openAccountModal,
+        openChainModal,
+        openConnectModal,
+        mounted,
+      }) => {
+        const ready = mounted;
+        const connected = ready && account && chain;
+
+        return (
+          <div
+            {...(!ready && {
+              "aria-hidden": true,
+              style: {
+                opacity: 0,
+                pointerEvents: "none",
+                userSelect: "none",
+              },
+            })}
+          >
+            {!connected ? (
+              <button
+                type="button"
+                onClick={openConnectModal}
+                className={pillButtonClass}
+              >
+                Connect wallet
+              </button>
+            ) : chain.unsupported ? (
+              <button
+                type="button"
+                onClick={openChainModal}
+                className={pillButtonClass}
+              >
+                Wrong network
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={openAccountModal}
+                className={pillButtonClass}
+              >
+                {account.displayName}
+              </button>
+            )}
+          </div>
+        );
+      }}
+    </ConnectButton.Custom>
+  );
+}
+
 export function Header() {
   const [mounted, setMounted] = useState(false);
   const [scrolled, setScrolled] = useState(false);
@@ -65,18 +124,13 @@ export function Header() {
           >
             Run agent
           </a>
-          <div className="overflow-hidden rounded-full">
-            {mounted ? (
-              <ConnectButton label="Connect wallet" />
-            ) : (
-              <button
-                type="button"
-                className="mezo-cta-primary px-6 py-2.5 text-sm"
-              >
-                Connect wallet
-              </button>
-            )}
-          </div>
+          {mounted ? (
+            <WalletButton />
+          ) : (
+            <button type="button" className={pillButtonClass}>
+              Connect wallet
+            </button>
+          )}
         </Reveal>
       </div>
     </header>
