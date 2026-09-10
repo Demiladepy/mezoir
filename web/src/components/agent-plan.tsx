@@ -10,6 +10,7 @@ import {
   executeDelegated,
   fetchDelegatedReady,
   fetchPlan,
+  fetchUserVotePlan,
   planIncludesDelegatedVote,
   signableTransactions,
   type DelegatedReady,
@@ -77,9 +78,11 @@ const STATUS_LABEL: Record<TxStatus, string> = {
 export function AgentPlan({
   intent,
   amountBtc,
+  amountMezo,
 }: {
   intent: string;
   amountBtc: number;
+  amountMezo: number;
 }) {
   const { address, isConnected, chain } = useAccount();
   const { user, checked, start, busy: signingIn } = useSession();
@@ -97,6 +100,7 @@ export function AgentPlan({
   const [voteError, setVoteError] = useState<string | null>(null);
   const [lastMezoTokenId, setLastMezoTokenId] = useState<number | undefined>();
   const [voteRetrying, setVoteRetrying] = useState(false);
+  const [userVoteBusy, setUserVoteBusy] = useState(false);
   const [readiness, setReadiness] = useState<DelegatedReady | null>(null);
   const [readinessError, setReadinessError] = useState<string | null>(null);
 
@@ -132,7 +136,12 @@ export function AgentPlan({
     setVoteError(null);
     setLastMezoTokenId(undefined);
     try {
-      const result = await fetchPlan({ intent, amountBtc, userAddress: address });
+      const result = await fetchPlan({
+        intent,
+        amountBtc,
+        amountMezo,
+        userAddress: address,
+      });
       setPlan(result);
       setTxs(
         signableTransactions(result.plan).map(({ tx, step }) => ({
@@ -147,7 +156,7 @@ export function AgentPlan({
       setError(e instanceof Error ? e.message : "could not build a plan");
       setPhase("idle");
     }
-  }, [address, intent, amountBtc]);
+  }, [address, intent, amountBtc, amountMezo, user]);
 
   const update = useCallback((index: number, patch: Partial<TxState>) => {
     setTxs((prev) => prev.map((t, i) => (i === index ? { ...t, ...patch } : t)));
@@ -177,6 +186,49 @@ export function AgentPlan({
     },
     [address, plan],
   );
+
+  const signVoteYourself = useCallback(async () => {
+    if (!address || lastMezoTokenId == null) return;
+    setUserVoteBusy(true);
+    setVoteError(null);
+    try {
+      const votePlan = await fetchUserVotePlan({
+        userAddress: address,
+        tokenId: lastMezoTokenId,
+      });
+      const hashes: `0x${string}`[] = [];
+      for (const tx of votePlan.transactions) {
+        const hash = await sendTransactionAsync({
+          chainId: tx.chainId,
+          to: tx.to,
+          data: tx.data,
+          value: BigInt(tx.value),
+        });
+        const receipt = await waitForTransactionReceipt(config, { hash });
+        if (receipt.status === "reverted") {
+          throw new Error(`${tx.label} reverted on-chain`);
+        }
+        hashes.push(hash);
+      }
+      setVote({
+        token_id: votePlan.token_id,
+        weight_wei: votePlan.weight_wei,
+        gauge_name: null,
+        gauge_address: votePlan.gauge,
+        gauge_reason: votePlan.gauge_reason,
+        tx_hash: hashes[0],
+        poke_tx_hash: hashes[1],
+        poke_error: null,
+        block_number: null,
+        explorer_url: explorerTxUrl(hashes[0]),
+      });
+    } catch (e) {
+      setVoteError(e instanceof Error ? e.message : "user-signed vote failed");
+    } finally {
+      setUserVoteBusy(false);
+      notifyPositionsUpdated();
+    }
+  }, [address, lastMezoTokenId, sendTransactionAsync, config]);
 
   const handleSign = useCallback(async () => {
     setPhase("signing");
@@ -360,8 +412,8 @@ export function AgentPlan({
 
           {includesMezoLock && (
             <p className="mt-3 rounded-2xl bg-[#fafafa] px-4 py-3 text-xs text-[#525252]">
-              MEZO lock size is currently fixed at 0.001 MEZO per plan. Ensure your
-              wallet holds at least that amount plus gas (BTC on Mezo).
+              This plan locks {amountMezo} MEZO. Your wallet needs that balance plus
+              gas (BTC on Mezo).
             </p>
           )}
 
@@ -505,14 +557,26 @@ export function AgentPlan({
                   picked the wrong position. Retry with the token id from the explorer.
                 </p>
               )}
-              <button
-                type="button"
-                onClick={() => castDelegatedVote(lastMezoTokenId, false)}
-                disabled={voteRetrying}
-                className="mt-3 rounded-xl bg-amber-900 px-4 py-2 text-xs font-medium text-white disabled:opacity-50"
-              >
-                {voteRetrying ? "Retrying vote…" : "Retry agent vote"}
-              </button>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => castDelegatedVote(lastMezoTokenId, false)}
+                  disabled={voteRetrying || userVoteBusy}
+                  className="rounded-xl bg-amber-900 px-4 py-2 text-xs font-medium text-white disabled:opacity-50"
+                >
+                  {voteRetrying ? "Retrying vote…" : "Retry agent vote"}
+                </button>
+                {lastMezoTokenId != null && (
+                  <button
+                    type="button"
+                    onClick={() => void signVoteYourself()}
+                    disabled={voteRetrying || userVoteBusy}
+                    className="rounded-xl border border-amber-900 px-4 py-2 text-xs font-medium text-amber-900 disabled:opacity-50"
+                  >
+                    {userVoteBusy ? "Sign in wallet…" : "Sign vote yourself (you pay gas)"}
+                  </button>
+                )}
+              </div>
             </div>
           )}
         </>

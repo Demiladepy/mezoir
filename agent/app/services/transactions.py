@@ -18,7 +18,7 @@ from typing import Any, TypedDict
 
 from web3 import Web3
 
-from app.services import accounts, locks, vebtc, vemezo
+from app.services import accounts, locks, vebtc, vemezo, voter
 
 _ERC20_APPROVE_ABI = [
     {
@@ -149,7 +149,45 @@ def build_set_allowed_manager(manager_address: str, is_mezo: bool) -> list[Unsig
     ]
 
 
+def build_vote_and_poke(
+    token_id: int, gauge: str, weight_wei: int
+) -> list[UnsignedTx]:
+    """
+    Unsigned vote + poke so the user's wallet can pay gas.
+
+    tokenId is known only after createLock mines, so this is built on demand
+    (POST /agent/plan_vote), not as part of the initial plan.
+    """
+    if not voter.VOTER_ADDRESS:
+        raise ValueError("MEZO_VOTER_ADDRESS is not configured")
+    target = Web3.to_checksum_address(gauge)
+    vote_to, vote_data = _encode(
+        voter.VOTER_ADDRESS,
+        voter.VOTER_ABI,
+        "vote",
+        [int(token_id), [target], [int(weight_wei)]],
+    )
+    poke_to, poke_data = _encode(
+        voter.VOTER_ADDRESS, voter.VOTER_ABI, "poke", [int(token_id)]
+    )
+    return [
+        _tx(
+            vote_to,
+            vote_data,
+            "Vote on boost gauge",
+            f"Direct veMEZO #{token_id} at {target[:6]}…{target[-4:]}. Your wallet pays gas.",
+        ),
+        _tx(
+            poke_to,
+            poke_data,
+            "Poke (apply boost)",
+            f"Refresh boosted weight for veMEZO #{token_id} so the vote takes effect.",
+        ),
+    ]
+
+
 # Actions the agent performs itself, as the delegated manager — not user-signed.
+# The user-pays fallback is built separately via build_vote_and_poke.
 AGENT_SIGNED_ACTIONS = frozenset({"vote_gauge"})
 
 

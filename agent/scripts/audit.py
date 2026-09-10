@@ -103,6 +103,11 @@ def main() -> int:
         action="store_true",
         help="Verify mainnet Voter + subgraph start blocks against live mainnet RPC",
     )
+    parser.add_argument(
+        "--require-gauge",
+        action="store_true",
+        help="Fail when --user is set and gauge_preview.gauge is null",
+    )
     args = parser.parse_args()
     base = args.base.rstrip("/")
     failed = False
@@ -172,6 +177,10 @@ def main() -> int:
                 print(f"  - {issue}")
         else:
             print("\nOK: full readiness")
+        preview = (ready.get("delegated") or {}).get("gauge_preview") or {}
+        if args.require_gauge and args.user and not preview.get("gauge"):
+            failed = True
+            print("\nFAIL: --require-gauge and no boost gauge for this wallet")
     else:
         del_params = {"vote": "true", **params}
         delegated_url = (

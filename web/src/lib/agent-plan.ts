@@ -92,6 +92,7 @@ export async function fetchDelegatedReady(
 export async function fetchPlan(params: {
   intent: string;
   amountBtc: number;
+  amountMezo?: number;
   userAddress: string;
   signal?: AbortSignal;
 }): Promise<PlanResponse> {
@@ -101,6 +102,7 @@ export async function fetchPlan(params: {
     body: JSON.stringify({
       intent: params.intent,
       amount_btc: params.amountBtc,
+      ...(params.amountMezo != null ? { amount_mezo: params.amountMezo } : {}),
       user_address: params.userAddress,
     }),
     signal: params.signal,
@@ -173,6 +175,39 @@ export async function executeDelegated(params: {
   }
 
   return (await res.json()) as DelegatedVoteResult;
+}
+
+export async function fetchUserVotePlan(params: {
+  userAddress: string;
+  tokenId: number;
+  signal?: AbortSignal;
+}): Promise<{
+  token_id: number;
+  gauge: string;
+  gauge_reason?: string;
+  weight_wei: string;
+  transactions: UnsignedTx[];
+}> {
+  const res = await fetch(`${AGENT_URL}/agent/plan_vote`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeaders() },
+    body: JSON.stringify({
+      user_address: params.userAddress,
+      token_id: params.tokenId,
+    }),
+    signal: params.signal,
+  });
+  if (!res.ok) {
+    let detail = `vote plan failed (${res.status})`;
+    try {
+      const body = await res.json();
+      if (body?.detail) detail = String(body.detail);
+    } catch {
+      // keep status-code message
+    }
+    throw new Error(detail);
+  }
+  return await res.json();
 }
 
 /**

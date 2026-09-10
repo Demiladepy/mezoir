@@ -31,6 +31,7 @@ python -m pytest -q
 python scripts/audit.py --base https://mezoir-1.onrender.com
 python scripts/audit.py --base https://mezoir-1.onrender.com --user 0xYourWallet
 python scripts/audit.py --verify-mainnet --skip-tests
+python scripts/e2e_preflight.py --base https://mezoir-1.onrender.com --user 0xYourWallet
 python scripts/live_delegated_check.py --base https://mezoir-1.onrender.com --user 0xYourWallet --vote
 curl -s https://mezoir-1.onrender.com/agent/ready/mainnet
 ```
@@ -52,7 +53,7 @@ This is the path we ship for mainnet: **you sign locks and delegation; the agent
 5. Go to **Agent** / intent flow.
 6. Toggle **My wallet** (not the legacy operator demo).
 7. Choose intent **MEZO-heavy** (or similar MEZO-boost profile).
-8. Enter a small **BTC amount** (e.g. 0.0001 tBTC if available).
+8. Enter a small **BTC amount** and a **MEZO amount** (default 0.001).
 9. **Build plan** — review unsigned steps:
    - Approve BTC (if needed)
    - `createLock` veBTC
@@ -98,7 +99,8 @@ Suggestions:
 
 | Topic | Expected behaviour |
 |-------|-------------------|
-| MEZO lock size | Fixed **0.001 MEZO** in planner; UI only asks for BTC |
+| MEZO lock size | UI collects MEZO (default 0.001); planner uses the value you enter |
+| Agent vote gas | Agent pays by default. If that fails, **Sign vote yourself** |
 | Boost gauge | Self-boost from recent `Voted` logs; may need `MEZO_TARGET_GAUGE_ADDRESS` |
 | Operator gas | Agent pays gas for vote+poke today |
 | Legacy path | “Operator demo” SSE path still exists on testnet; not for mainnet |

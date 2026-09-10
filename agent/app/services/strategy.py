@@ -11,6 +11,10 @@ from app.services.intent import Intent
 # Voting weight the agent casts with a fresh veMEZO position. Shared with the delegated
 # executor so the weight the plan advertises is the weight actually cast.
 DEFAULT_VOTE_WEIGHT_WEI = int(0.001 * 1e18)
+# Fallback MEZO lock when the UI does not send amount_mezo. The planner and the
+# executor must use the same default so the UI never promises a size the chain won't
+# lock.
+DEFAULT_MEZO_LOCK = 0.001
 
 PROFILE_PARAMS = {
     "btc_heavy": {
@@ -77,6 +81,7 @@ def select_actions_with_decisions(
     intent: Intent,
     amount_btc: float,
     chain_snapshot: dict,
+    amount_mezo: float | None = None,
 ) -> dict:
     """
     Return decision records and final action list.
@@ -89,10 +94,14 @@ def select_actions_with_decisions(
     mezo_days = int(profile["mezo_days"])
     base_rationale = str(profile["rationale"])
 
+    mezo_amount = DEFAULT_MEZO_LOCK if amount_mezo is None else float(amount_mezo)
+    if mezo_amount <= 0:
+        mezo_amount = DEFAULT_MEZO_LOCK
+
     options = generate_lock_options(
         intent_dict=intent.model_dump(),
         btc_amount=amount_btc,
-        mezo_amount=0.001,
+        mezo_amount=mezo_amount,
         chain_snapshot=chain_snapshot,
         btc_days=btc_days,
         mezo_days=mezo_days,

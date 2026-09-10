@@ -351,6 +351,7 @@ type RunMode = "agent" | "self";
 export function IntentPicker() {
   const [intent, setIntent] = useState<string>(PRESET_INTENTS[0].value);
   const [amountBtc, setAmountBtc] = useState(0.001);
+  const [amountMezo, setAmountMezo] = useState(0.001);
   const [mode, setMode] = useState<RunMode>("agent");
   const [status, setStatus] = useState<"idle" | "streaming" | "done" | "error">(
     "idle",
@@ -393,7 +394,7 @@ export function IntentPicker() {
     setStatus("streaming");
     setInitializing(true);
 
-    const url = `${AGENT_URL}/agent/execute_stream?intent=${encodeURIComponent(intent)}&amount_btc=${amountBtc}`;
+    const url = `${AGENT_URL}/agent/execute_stream?intent=${encodeURIComponent(intent)}&amount_btc=${amountBtc}&amount_mezo=${amountMezo}`;
 
     window.setTimeout(() => {
       setInitializing(false);
@@ -459,7 +460,7 @@ export function IntentPicker() {
           </span>
           Tell the agent what you want
         </h2>
-        <div className="mt-6 grid gap-5 sm:grid-cols-2">
+        <div className="mt-6 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
           <div className="flex flex-col gap-2">
             <label
               htmlFor="intent-select"
@@ -494,6 +495,23 @@ export function IntentPicker() {
               step={0.0001}
               value={amountBtc}
               onChange={(e) => setAmountBtc(Number(e.target.value))}
+              className={fieldClass}
+            />
+          </div>
+          <div className="flex flex-col gap-2">
+            <label
+              htmlFor="amount-mezo"
+              className="text-xs font-medium uppercase tracking-[0.1em] text-[#737373]"
+            >
+              Amount (MEZO)
+            </label>
+            <input
+              id="amount-mezo"
+              type="number"
+              min={0.0001}
+              step={0.0001}
+              value={amountMezo}
+              onChange={(e) => setAmountMezo(Number(e.target.value))}
               className={fieldClass}
             />
           </div>
@@ -556,7 +574,7 @@ export function IntentPicker() {
           <p className="mb-4 text-xs font-medium uppercase tracking-[0.12em] text-[#737373]">
             User-owned path
           </p>
-          <AgentPlan intent={intent} amountBtc={amountBtc} />
+          <AgentPlan intent={intent} amountBtc={amountBtc} amountMezo={amountMezo} />
         </div>
       )}
 

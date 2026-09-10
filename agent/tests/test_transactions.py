@@ -9,7 +9,7 @@ material anywhere in the payload.
 import pytest
 from web3 import Web3
 
-from app.services import locks, transactions, vebtc, vemezo
+from app.services import locks, transactions, vebtc, vemezo, voter
 from conftest import OPERATOR
 
 BLOCK_TS = 1780531200  # Thursday 00:00 UTC
@@ -118,6 +118,17 @@ class TestBuildForAction:
         action = {"type": "set_allowed_manager", "params": {}}
         (tx,) = transactions.build_for_action(action, BLOCK_TS)
         assert OPERATOR[2:].lower() in tx["data"].lower()
+
+
+class TestVoteAndPoke:
+    def test_emits_vote_then_poke_on_voter(self):
+        txs = transactions.build_vote_and_poke(42, "0x" + "e3" * 20, 10**15)
+        assert [t["label"] for t in txs] == ["Vote on boost gauge", "Poke (apply boost)"]
+        for tx in txs:
+            assert_wallet_ready(tx)
+            assert tx["to"] == Web3.to_checksum_address(voter.VOTER_ADDRESS)
+        assert txs[0]["data"].startswith(selector("vote(uint256,address[],uint256[])"))
+        assert txs[1]["data"].startswith(selector("poke(uint256)"))
 
 
 class TestBuildPlan:

@@ -10,7 +10,7 @@ import pytest
 
 from app.services.decision import _an_ordinal, _ordinal, generate_lock_options, pick_option
 from app.services.intent import Intent
-from app.services.strategy import explain_plan
+from app.services.strategy import explain_plan, select_actions_with_decisions
 
 MEZO_HEAVY = Intent(raw="mezo please", profile="mezo_heavy", priority="voting_returns")
 
@@ -142,3 +142,19 @@ class TestOptionGeneration:
                 "lock_btc", "lock_mezo", "extend_unlock", "extend_unlock_mezo"
             }
             assert opt["action"]["params"]
+
+
+class TestMezoAmount:
+    def test_caller_amount_reaches_the_lock_action(self, monkeypatch):
+        monkeypatch.setattr(
+            "app.services.strategy.vebtc.supports_extend", lambda: False
+        )
+        monkeypatch.setattr(
+            "app.services.strategy.vemezo.supports_extend_mezo", lambda: False
+        )
+        pack = select_actions_with_decisions(
+            MEZO_HEAVY, 0.002, SNAPSHOT, amount_mezo=0.05
+        )
+        locks = [a for a in pack["actions"] if a["type"] == "lock_mezo"]
+        assert locks
+        assert locks[0]["params"]["amount_mezo"] == 0.05

@@ -216,13 +216,29 @@ def discover_gauges(limit: int = 25, lookback_blocks: int = 8_000) -> list[str]:
     worth considering anyway.
     """
     found: list[str] = []
+    seen: set[str] = set()
+
+    try:
+        from app.services import goldsky
+
+        for gauge in goldsky.recent_gauges(limit=limit):
+            key = Web3.to_checksum_address(gauge)
+            if key in seen:
+                continue
+            if is_alive(key):
+                seen.add(key)
+                found.append(key)
+                if len(found) >= limit:
+                    return found
+    except Exception as e:
+        print(f"discover_gauges subgraph seed failed: {e}")
+
     try:
         w3 = _w3()
         c = _contract(w3)
         latest = w3.eth.block_number
         start = max(0, latest - lookback_blocks)
         span = 2_000
-        seen: set[str] = set()
         block = latest
         while block > start and len(found) < limit:
             frm = max(start, block - span)

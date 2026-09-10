@@ -128,6 +128,10 @@ class TestValidation:
         )
         assert r.status_code == 503
 
+    def test_amount_mezo_is_accepted(self, client, no_chain_writes):
+        r = post(client, intent="MEZO-heavy voting boost", amount_mezo=0.05)
+        assert r.status_code == 200
+
     def test_unknown_action_surfaces_as_an_error(self, client, monkeypatch):
         """A plan step with no signable form must not be silently dropped."""
         monkeypatch.setattr(
@@ -135,3 +139,28 @@ class TestValidation:
             lambda *_a, **_k: (_ for _ in ()).throw(ValueError("no user-signed form")),
         )
         assert post(client).status_code == 500
+
+
+class TestPlanVote:
+    def test_returns_unsigned_vote_and_poke(self, client, monkeypatch):
+        from app.services import voter
+
+        monkeypatch.setattr(
+            voter,
+            "select_gauge",
+            lambda *_a, **_k: {
+                "gauge": "0x" + "e3" * 20,
+                "reason": "test",
+                "strategy": "self",
+                "considered": 1,
+            },
+        )
+        r = client.post(
+            "/agent/plan_vote",
+            json={"user_address": USER, "token_id": 7},
+        )
+        assert r.status_code == 200
+        body = r.json()
+        assert body["signer"] == "user"
+        assert len(body["transactions"]) == 2
+        assert body["token_id"] == 7

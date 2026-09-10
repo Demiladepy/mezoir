@@ -172,6 +172,16 @@ def try_dashboard_from_subgraph(operator_address: str) -> dict[str, Any] | None:
         return None
 
 
+def recent_gauges(limit: int = 25) -> list[str]:
+    """Distinct live gauge addresses from recent VoteCast rows, newest first."""
+    seen: list[str] = []
+    for vote in get_recent_activity(limit=limit).get("votes") or []:
+        gauge = (vote.get("gauge") or "").strip()
+        if gauge and gauge not in seen:
+            seen.append(gauge)
+    return seen
+
+
 def get_recent_activity(limit: int = 5) -> dict[str, list[dict[str, Any]]]:
     """
     Query Goldsky subgraph for recent activity across the network.

@@ -30,6 +30,8 @@ from app.services import (
 from app.services.context import build_action_context
 from app.services.intent import parse_intent_llm
 from app.services.strategy import (
+    DEFAULT_MEZO_LOCK,
+    DEFAULT_VOTE_WEIGHT_WEI,
     explain_plan,
     generate_rationale_llm,
     select_actions,
@@ -130,9 +132,21 @@ class SetAllowedManagerResponse(BaseModel):
 class ExecuteRequest(BaseModel):
     intent: str = Field(..., min_length=1)
     amount_btc: float = Field(..., gt=0)
+    amount_mezo: float | None = Field(
+        default=None,
+        gt=0,
+        description="MEZO to lock when the plan chooses veMEZO. Defaults to 0.001.",
+    )
     # Connected wallet, when there is one. Reads are scoped to it; execution still
     # signs with the operator key until user-side signing lands.
     user_address: str | None = Field(default=None)
+
+
+class PlanVoteRequest(BaseModel):
+    user_address: str | None = Field(default=None)
+    token_id: int = Field(..., gt=0)
+    gauge: str | None = Field(default=None)
+    weight_wei: int | None = Field(default=None, gt=0)
 
 
 def echo_node(state: EchoState) -> EchoState:
@@ -529,7 +543,11 @@ async def plan_endpoint(
         )
 
     decision_pack = await asyncio.to_thread(
-        select_actions_with_decisions, parsed, body.amount_btc, snapshot
+        select_actions_with_decisions,
+        parsed,
+        body.amount_btc,
+        snapshot,
+        body.amount_mezo,
     )
     actions = decision_pack["actions"]
 
@@ -545,6 +563,45 @@ async def plan_endpoint(
         "plan": plan,
         "manager_address": accounts.operator_address(),
         "explanation": explain_plan(actions, parsed),
+    }
+
+
+@app.post("/agent/plan_vote")
+async def plan_vote_endpoint(
+    body: PlanVoteRequest, signed_in: str | None = Depends(optional_user)
+):
+    """
+    Unsigned vote + poke for the user's wallet to sign and pay gas.
+
+    Used when the operator cannot (or should not) sponsor the delegated vote.
+    Touches no keys and sends nothing on-chain.
+    """
+    user_address = resolve_caller(signed_in, body.user_address)
+    if not user_address:
+        raise HTTPException(status_code=400, detail="user_address is required")
+
+    try:
+        await asyncio.to_thread(delegated.assert_plan_ready)
+    except RuntimeError as e:
+        raise HTTPException(status_code=503, detail=str(e)) from e
+
+    choice = await asyncio.to_thread(voter.select_gauge, user_address)
+    target = body.gauge or choice.get("gauge")
+    if not target:
+        raise HTTPException(
+            status_code=409,
+            detail=choice.get("reason") or "no boost gauge could be selected",
+        )
+
+    weight = body.weight_wei or DEFAULT_VOTE_WEIGHT_WEI
+    txs = transactions.build_vote_and_poke(body.token_id, target, weight)
+    return {
+        "token_id": body.token_id,
+        "gauge": target,
+        "gauge_reason": choice.get("reason"),
+        "weight_wei": str(weight),
+        "signer": "user",
+        "transactions": txs,
     }
 
 
@@ -678,7 +735,9 @@ def execute_endpoint(body: ExecuteRequest):
     _require_operator_signing()
     parsed = parse_intent_llm(body.intent)
     chain_snapshot = vebtc.read_chain_snapshot(body.user_address)
-    decision_pack = select_actions_with_decisions(parsed, body.amount_btc, chain_snapshot)
+    decision_pack = select_actions_with_decisions(
+        parsed, body.amount_btc, chain_snapshot, body.amount_mezo
+    )
     actions = decision_pack["actions"]
     decisions = decision_pack["decisions"]
     results: list[dict] = []
@@ -725,7 +784,7 @@ def execute_endpoint(body: ExecuteRequest):
                         p["new_unlock_time"],
                     )
                 except Exception:
-                    details = vemezo.lock_mezo(0.001, 365)
+                    details = vemezo.lock_mezo(DEFAULT_MEZO_LOCK, 365)
                 last_mezo_token_id = details.get("token_id", p.get("token_id"))
             elif atype == "vote_gauge":
                 p = dict(action["params"])
@@ -803,13 +862,19 @@ def execute_endpoint(body: ExecuteRequest):
 
 @app.get("/agent/execute_stream")
 async def execute_stream_endpoint(
-    intent: str, amount_btc: float, user_address: str | None = None
+    intent: str,
+    amount_btc: float,
+    amount_mezo: float | None = None,
+    user_address: str | None = None,
 ):
     _require_operator_signing()
     if user_address is not None and accounts.normalize(user_address) is None:
         raise HTTPException(status_code=400, detail=f"invalid address: {user_address}")
     req = ExecuteRequest(
-        intent=intent, amount_btc=amount_btc, user_address=user_address
+        intent=intent,
+        amount_btc=amount_btc,
+        amount_mezo=amount_mezo,
+        user_address=user_address,
     )
 
     def _sse(payload: dict) -> str:
@@ -909,7 +974,9 @@ async def execute_stream_endpoint(
         )
         await asyncio.sleep(0)
 
-        decision_pack = select_actions_with_decisions(parsed, req.amount_btc, snapshot)
+        decision_pack = select_actions_with_decisions(
+            parsed, req.amount_btc, snapshot, req.amount_mezo
+        )
         decisions = decision_pack["decisions"]
         for d in decisions:
             options = d["options"]
@@ -1054,7 +1121,9 @@ async def execute_stream_endpoint(
                             }
                         )
                         await asyncio.sleep(0)
-                        details = vemezo.lock_mezo(amount_mezo=0.001, duration_days=365)
+                        details = vemezo.lock_mezo(
+                            amount_mezo=DEFAULT_MEZO_LOCK, duration_days=365
+                        )
                     last_mezo_token_id = details.get("token_id", p.get("token_id"))
                 elif atype == "vote_gauge":
                     p = dict(action["params"])
