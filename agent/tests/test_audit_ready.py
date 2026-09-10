@@ -93,3 +93,15 @@ def test_full_readiness_service_gauge_warning(monkeypatch):
     body = audit_service.full_readiness(user_address="0x" + "11" * 20)
     assert body["ready"] is False
     assert any("boost gauge" in i for i in body["issues"])
+
+
+def test_mainnet_ready_endpoint(client, monkeypatch):
+    from app.services import mainnet_config
+
+    monkeypatch.setattr(
+        mainnet_config,
+        "verify",
+        lambda rpc_url=None: {"verified": True, "contracts": {}, "issues": []},
+    )
+    body = client.get("/agent/ready/mainnet").json()
+    assert body["verified"] is True

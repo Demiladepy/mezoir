@@ -2,11 +2,11 @@
 
 ## Done (Mar 2026)
 
-- [x] **Mainnet Voter resolved** — `0x3A4a6919F70e5b0aA32401747C471eCfe2322C1b` (VeBTCVoter; `ve()` → mainnet veBTC). See Mezo docs + `scripts/resolve_mainnet_config.py`.
-- [x] **Mainnet subgraph template** — `subgraph.mainnet.yaml` with voter + start blocks (2234487 / 5184093 / 2234599).
-- [x] **Network-aware voter default** — agent picks testnet vs mainnet Voter when `MEZO_VOTER_ADDRESS` unset.
-- [x] **Production audit** — `python scripts/audit.py --base https://mezoir-1.onrender.com` → AUDIT PASSED (testnet).
-- [x] **Mezo team test guide** — `docs/MEZO_TEAM_TEST.md` + mainnet env examples in `docs/env.mainnet.*.example`.
+- [x] **Mainnet Voter resolved** — `contracts.MAINNET_VOTER`; verified via `GET /agent/ready/mainnet` and `scripts/resolve_mainnet_config.py`.
+- [x] **Mainnet subgraph template** — `subgraph.mainnet.yaml` + `npm run deploy:mainnet` in `mezoir-subgraph/`.
+- [x] **Network-aware contract defaults** — `app/services/contracts.py` for veBTC, veMEZO, and Voter when env unset.
+- [x] **Production audit** — `python scripts/audit.py --base https://mezoir-1.onrender.com` (+ `--verify-mainnet` for flip prep).
+- [x] **Mezo team test guide** — `docs/MEZO_TEAM_TEST.md` + `docs/env.mainnet.*.example`.
 - [x] **Offline tests** — full pytest suite green.
 
 ## Must complete before mainnet flip

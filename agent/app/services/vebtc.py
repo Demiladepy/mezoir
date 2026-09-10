@@ -13,7 +13,7 @@ from typing import Optional, TypedDict
 from dotenv import load_dotenv
 from web3 import Web3
 
-from app.services import accounts, locks, vemezo
+from app.services import accounts, contracts, locks, vemezo
 from app.services import network
 from app.services.w3_poa import make_http_web3, wait_for_success
 
@@ -24,11 +24,8 @@ load_dotenv()
 _NETWORK = network.get_network()
 RPC_URL = _NETWORK.rpc_url
 CHAIN_ID = _NETWORK.chain_id
-# Canonical Matsnet proxies (testnet defaults when env is unset).
-_MATSNET_VEBTC = "0x38E35d92E6Bfc6787272A62345856B13eA12130a"
-VEBTC_PROXY = (
-    os.getenv("VEBTC_PROXY_ADDRESS", "").strip()
-    or (_MATSNET_VEBTC if _NETWORK.name == network.TESTNET else "")
+VEBTC_PROXY = os.getenv("VEBTC_PROXY_ADDRESS", "").strip() or contracts.default_vebtc_proxy(
+    network_name=_NETWORK.name
 )
 OPERATOR_PK = os.getenv("AGENT_OPERATOR_PRIVATE_KEY", "")
 # Mezo BTC ERC20 precompile (public address, not a secret).

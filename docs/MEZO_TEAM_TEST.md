@@ -30,7 +30,9 @@ cd agent
 python -m pytest -q
 python scripts/audit.py --base https://mezoir-1.onrender.com
 python scripts/audit.py --base https://mezoir-1.onrender.com --user 0xYourWallet
+python scripts/audit.py --verify-mainnet --skip-tests
 python scripts/live_delegated_check.py --base https://mezoir-1.onrender.com --user 0xYourWallet --vote
+curl -s https://mezoir-1.onrender.com/agent/ready/mainnet
 ```
 
 Expect **`AUDIT PASSED`** and delegated **`ready: true`**.

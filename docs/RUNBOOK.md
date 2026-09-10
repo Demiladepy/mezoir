@@ -68,6 +68,13 @@ python scripts/audit.py --base https://mezoir-1.onrender.com --user 0xYourWallet
 
 Expect `"ready": true` and `AUDIT PASSED` before inviting users to the delegated path.
 
+Mainnet preflight (live RPC, no wallet):
+
+```bash
+curl -s "https://mezoir-1.onrender.com/agent/ready/mainnet"
+python scripts/audit.py --verify-mainnet --skip-tests
+```
+
 ### Live delegated vote audit
 
 ```bash

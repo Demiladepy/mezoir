@@ -10,7 +10,7 @@ from typing import Optional
 from dotenv import load_dotenv
 from web3 import Web3
 
-from app.services import locks
+from app.services import contracts, locks
 from app.services import network
 from app.services.w3_poa import make_http_web3, wait_for_success
 
@@ -21,11 +21,8 @@ load_dotenv()
 _NETWORK = network.get_network()
 RPC_URL = _NETWORK.rpc_url
 CHAIN_ID = _NETWORK.chain_id
-# Canonical Matsnet proxy (testnet default when env is unset).
-_MATSNET_VEMEZO = "0xaCE816CA2bcc9b12C59799dcC5A959Fb9b98111b"
-VEMEZO_PROXY = (
-    os.getenv("VEMEZO_PROXY_ADDRESS", "").strip()
-    or (_MATSNET_VEMEZO if _NETWORK.name == network.TESTNET else "")
+VEMEZO_PROXY = os.getenv("VEMEZO_PROXY_ADDRESS", "").strip() or contracts.default_vemezo_proxy(
+    network_name=_NETWORK.name
 )
 OPERATOR_PK = os.getenv("AGENT_OPERATOR_PRIVATE_KEY", "")
 # Mezo MEZO ERC20 precompile (public address, not a secret).

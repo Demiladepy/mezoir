@@ -26,7 +26,7 @@ from typing import Any, Optional
 from dotenv import load_dotenv
 from web3 import Web3
 
-from app.services import network
+from app.services import contracts, network
 from app.services.w3_poa import make_http_web3, wait_for_success
 
 load_dotenv()
@@ -35,17 +35,8 @@ _NETWORK = network.get_network()
 RPC_URL = _NETWORK.rpc_url
 CHAIN_ID = _NETWORK.chain_id
 
-# Official Mezo Earn Voter (VeBTCVoter). veMEZO proxy getters revert; use docs + on-chain
-# `ve()` on the Voter to confirm. Override with MEZO_VOTER_ADDRESS when Mezo redeploys.
-_DEFAULT_VOTER_BY_NETWORK = {
-    network.TESTNET: "0x21d7bDF5a5929AD179F8cA0c9014A0B62ae6Bfd1",
-    network.MAINNET: "0x3A4a6919F70e5b0aA32401747C471eCfe2322C1b",
-}
-
-
 def default_voter_address(*, network_name: str | None = None) -> str:
-    name = network_name or _NETWORK.name
-    return _DEFAULT_VOTER_BY_NETWORK.get(name, _DEFAULT_VOTER_BY_NETWORK[network.TESTNET])
+    return contracts.default_voter(network_name=network_name or _NETWORK.name)
 
 
 VOTER_ADDRESS = os.getenv("MEZO_VOTER_ADDRESS") or default_voter_address()

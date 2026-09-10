@@ -98,9 +98,28 @@ def main() -> int:
         default=DEFAULT_RETRIES,
         help=f"HTTP retries for cold-start hosts (default: {DEFAULT_RETRIES})",
     )
+    parser.add_argument(
+        "--verify-mainnet",
+        action="store_true",
+        help="Verify mainnet Voter + subgraph start blocks against live mainnet RPC",
+    )
     args = parser.parse_args()
     base = args.base.rstrip("/")
     failed = False
+
+    if args.verify_mainnet:
+        print("=== Mainnet config (live RPC) ===")
+        sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        from app.services import mainnet_config
+
+        mainnet = mainnet_config.verify()
+        print(json.dumps(mainnet, indent=2, default=str))
+        if not mainnet.get("verified"):
+            print("\nFAIL: mainnet config verification")
+            for issue in mainnet.get("issues") or []:
+                print(f"  - {issue}")
+            return 1
+        print("\nOK: mainnet config verified\n")
 
     if not args.skip_tests:
         print("=== Offline tests ===")

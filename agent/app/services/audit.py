@@ -4,7 +4,7 @@ Unified production readiness audit for operators and CI.
 
 from typing import Any, Optional
 
-from app.services import delegated, goldsky
+from app.services import contracts, delegated, goldsky, network
 
 
 def _subgraph_ready(status: dict[str, Any]) -> bool:
@@ -42,9 +42,20 @@ def full_readiness(*, user_address: Optional[str] = None) -> dict[str, Any]:
             "vote once in the Mezo app"
         )
 
+    net = network.get_network()
+    canonical = contracts.defaults(net.name)
+
     return {
         "ready": len(issues) == 0,
         "health": {"status": "ok"},
+        "network": net.name,
+        "chain_id": net.chain_id,
+        "contracts": {
+            "vebtc_proxy": delegated_status.get("vebtc_proxy"),
+            "vemezo_proxy": delegated_status.get("vemezo_proxy"),
+            "voter_address": delegated_status.get("voter_address"),
+            "canonical_defaults": canonical,
+        },
         "delegated": delegated_status,
         "subgraph": subgraph_status,
         "issues": issues,

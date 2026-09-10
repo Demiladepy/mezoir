@@ -23,6 +23,8 @@ jobs:
       # tests/conftest.py pins every secret to an empty value, so this run cannot
       # reach the chain or bill the Anthropic API even if secrets are present.
       - run: python -m pytest
+      - name: Verify mainnet contract config (live RPC)
+        run: python scripts/resolve_mainnet_config.py
 
   web:
     name: Web typecheck and build

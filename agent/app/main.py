@@ -18,6 +18,7 @@ from app.services import (
     auth,
     delegated,
     goldsky,
+    mainnet_config,
     network,
     strategy,
     transactions,
@@ -181,6 +182,17 @@ def subgraph_ready() -> dict:
         and status.get("has_indexing_errors") is not True
     )
     return status
+
+
+@app.get("/agent/ready/mainnet")
+def mainnet_contract_ready() -> dict:
+    """
+    Verify mainnet Voter + ve proxy addresses against live mainnet RPC.
+
+    Use before flipping MEZO_NETWORK=mainnet or deploying the mainnet subgraph.
+    """
+    rpc = os.getenv("MEZO_MAINNET_RPC_URL", "").strip() or "https://mezo-mainnet.boar.network"
+    return mainnet_config.verify(rpc_url=rpc)
 
 
 @app.post("/echo")

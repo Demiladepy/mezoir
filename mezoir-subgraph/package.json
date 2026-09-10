@@ -4,7 +4,9 @@
   "license": "UNLICENSED",
   "scripts": {
     "codegen": "graph codegen",
-    "build": "graph build"
+    "build": "graph build",
+    "prepare:mainnet": "node -e \"require('fs').copyFileSync('subgraph.mainnet.yaml','subgraph.yaml')\"",
+    "deploy:mainnet": "npm run prepare:mainnet && npm run codegen && npm run build && goldsky subgraph deploy mezoir/0.1.0-mainnet"
   },
   "dependencies": {
     "@graphprotocol/graph-ts": "^0.38.2"
