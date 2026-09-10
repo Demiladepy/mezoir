@@ -1,7 +1,8 @@
-# Mainnet template — copy to subgraph.yaml, set start blocks from explorer, then deploy.
-# goldsky subgraph deploy mezoir/<version>
+# Mainnet template — copy to subgraph.yaml, then deploy.
+# goldsky subgraph deploy mezoir/0.1.0-mainnet
 #
-# Resolve MEZO_VOTER_ADDRESS via veMEZO.voter() on mainnet or Mezo team before deploy.
+# Voter = VeBTCVoter (Mezo docs). Verify: python agent/scripts/resolve_mainnet_config.py
+# Start blocks from binary search on mainnet RPC (2026-03-09).
 
 specVersion: 0.0.4
 schema:
@@ -13,7 +14,7 @@ dataSources:
     source:
       address: "0x7D807e9CE1ef73048FEe9A4214e75e894ea25914"
       abi: VeBTC
-      startBlock: 0  # TODO: set deploy block from explorer.mezo.org
+      startBlock: 2234487
     mapping:
       kind: ethereum/events
       apiVersion: 0.0.7
@@ -36,7 +37,7 @@ dataSources:
     source:
       address: "0xb90fdAd3DFD180458D62Cc6acedc983D78E20122"
       abi: VeMEZO
-      startBlock: 0  # TODO: set deploy block
+      startBlock: 5184093
     mapping:
       kind: ethereum/events
       apiVersion: 0.0.7
@@ -57,9 +58,9 @@ dataSources:
     name: Voter
     network: mezo-mainnet
     source:
-      address: "0x0000000000000000000000000000000000000000"  # TODO: MEZO_VOTER_ADDRESS
+      address: "0x3A4a6919F70e5b0aA32401747C471eCfe2322C1b"
       abi: Voter
-      startBlock: 0  # TODO: set deploy block
+      startBlock: 2234599
     mapping:
       kind: ethereum/events
       apiVersion: 0.0.7

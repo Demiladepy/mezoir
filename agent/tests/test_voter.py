@@ -6,7 +6,7 @@ Offline throughout — every chain read is stubbed.
 
 import pytest
 
-from app.services import locks, voter
+from app.services import locks, network, voter
 
 
 @pytest.fixture(autouse=True)
@@ -383,3 +383,14 @@ def test_scoring_stops_at_the_time_budget(monkeypatch):
     out = voter.select_gauge(OWNER, strategy="least_crowded")
     assert out["gauge"] is not None
     assert len(scored) == 1, "must stop once the budget is spent and one result is in hand"
+
+
+def test_default_voter_address_per_network():
+    assert (
+        voter.default_voter_address(network_name=network.TESTNET)
+        == "0x21d7bDF5a5929AD179F8cA0c9014A0B62ae6Bfd1"
+    )
+    assert (
+        voter.default_voter_address(network_name=network.MAINNET)
+        == "0x3A4a6919F70e5b0aA32401747C471eCfe2322C1b"
+    )

@@ -100,7 +100,7 @@ MEZO_MAINNET_EXPLORER_URL=https://explorer.mezo.org
 
 VEBTC_PROXY_ADDRESS=0x7D807e9CE1ef73048FEe9A4214e75e894ea25914
 VEMEZO_PROXY_ADDRESS=0xb90fdAd3DFD180458D62Cc6acedc983D78E20122
-MEZO_VOTER_ADDRESS=<from veMEZO.voter() on mainnet or Mezo team>
+MEZO_VOTER_ADDRESS=0x3A4a6919F70e5b0aA32401747C471eCfe2322C1b
 
 ALLOW_OPERATOR_SIGNING_ON_MAINNET=false
 
@@ -135,18 +135,26 @@ goldsky subgraph status mezoir
 
 Uses `network: mezo-testnet` in `subgraph.yaml`.
 
-### Mainnet (template)
+### Mainnet (ready to deploy)
 
-Copy `subgraph.mainnet.yaml` → `subgraph.yaml`, fill in:
-
-- `MEZO_VOTER_ADDRESS` start block (from explorer)
-- Voter contract address once confirmed
+Voter and start blocks are filled in `subgraph.mainnet.yaml`. Re-verify anytime:
 
 ```bash
-# After editing subgraph.yaml for mainnet
+cd agent
+python scripts/resolve_mainnet_config.py
+```
+
+Deploy:
+
+```bash
+cd mezoir-subgraph
+cp subgraph.mainnet.yaml subgraph.yaml
+npm install
 npm run codegen && npm run build
 goldsky subgraph deploy mezoir/0.1.0-mainnet
 ```
+
+Set `GOLDSKY_SUBGRAPH_URL` on Render to the new public GraphQL endpoint.
 
 Goldsky network name for mainnet is **`mezo-mainnet`**. Omit the MockGauge data source on mainnet.
 

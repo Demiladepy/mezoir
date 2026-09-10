@@ -6,6 +6,7 @@ Operator and integrator docs live here. The product UI at [mezoir.vercel.app](ht
 |-----|----------|---------|
 | [User guide](./USER-GUIDE.md) | Wallet users | How the two execution paths work, what you sign, what the agent does |
 | [Runbook](./RUNBOOK.md) | Operators | Render/Vercel env, live testnet vote, mainnet flip, subgraph deploy |
+| [Mezo team test](./MEZO_TEAM_TEST.md) | Mezo + QA | Sep 15 testnet script, feedback template, mainnet flip gates |
 | [System design](../docs/system-design.excalidraw) | Engineers | Architecture diagram (open in Excalidraw) |
 
 **Protocol reference** — veBTC, veMEZO, boost gauges, and voting mechanics are documented by Mezo at [mezo.org/docs](https://mezo.org/docs/). Mezoir docs describe how this app wraps those primitives, not the protocol itself.
