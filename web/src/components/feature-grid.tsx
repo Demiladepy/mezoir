@@ -11,7 +11,7 @@ const FEATURES = [
   },
   {
     title: "Execute & explain",
-    body: "Streaming SSE shows every step: lock, delegate, vote, with explorer links and summary.",
+    body: "User-owned locks and delegation, then a delegated vote and poke with explorer links.",
   },
 ] as const;
 
@@ -24,7 +24,7 @@ export function FeatureGrid() {
             Everything you need to act on intent
           </h2>
           <p className="mx-auto mt-3 max-w-lg text-center text-sm text-[#525252]">
-            One end-to-end flow from goal to on-chain execution on Mezo testnet.
+            One end-to-end flow from goal to on-chain execution. You keep the veNFT.
           </p>
         </Reveal>
 

@@ -349,10 +349,10 @@ function attachStreamHandlers(
 type RunMode = "agent" | "self";
 
 export function IntentPicker() {
-  const [intent, setIntent] = useState<string>(PRESET_INTENTS[0].value);
+  const [intent, setIntent] = useState<string>(PRESET_INTENTS[1].value);
   const [amountBtc, setAmountBtc] = useState(0.001);
   const [amountMezo, setAmountMezo] = useState(0.001);
-  const [mode, setMode] = useState<RunMode>("agent");
+  const [mode, setMode] = useState<RunMode>("self");
   const [status, setStatus] = useState<"idle" | "streaming" | "done" | "error">(
     "idle",
   );
@@ -523,8 +523,8 @@ export function IntentPicker() {
           <div className="inline-flex w-full rounded-full bg-[#f5f5f5] p-1 sm:w-auto">
             {(
               [
-                ["agent", "Agent wallet (demo)"],
                 ["self", "My wallet"],
+                ["agent", "Demo (shared)"],
               ] as const
             ).map(([value, label]) => (
               <button
@@ -544,9 +544,9 @@ export function IntentPicker() {
             ))}
           </div>
           <p className="text-xs leading-relaxed text-[#737373]">
-            {mode === "agent"
-              ? "Runs on the shared demo wallet. Positions belong to the agent, not to you."
-              : "The agent plans, you sign. Sign in above first, then build a plan here."}
+            {mode === "self"
+              ? "The agent plans, you sign. Sign in first. Positions stay in your wallet."
+              : "Runs on the shared demo wallet. Positions belong to the agent, not to you."}
           </p>
         </div>
 

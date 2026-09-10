@@ -3,11 +3,14 @@ import { useEffect, useState } from "react";
 
 import { Logo } from "@/components/logo";
 import { Reveal } from "@/components/motion";
+import { useSession } from "@/components/session";
+import { MEZO_NETWORK } from "@/lib/network";
+import { isInternalPath, navigate } from "@/lib/navigate";
 
 const NAV = [
+  { label: "App", href: "/app" },
   { label: "Pricing", href: "/pricing" },
   { label: "Docs", href: "https://mezo.org/docs/", external: true },
-  { label: "GitHub", href: "https://github.com/Demiladepy/mezoir", external: true },
 ] as const;
 
 const pillButtonClass = "mezo-cta-primary whitespace-nowrap";
@@ -69,9 +72,48 @@ function WalletButton() {
   );
 }
 
+function NavLink({
+  href,
+  children,
+  external,
+}: {
+  href: string;
+  children: string;
+  external?: boolean;
+}) {
+  if (external || !isInternalPath(href)) {
+    return (
+      <a
+        href={href}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="text-sm font-medium text-[#525252] transition-colors hover:text-black"
+      >
+        {children}
+      </a>
+    );
+  }
+  const active = window.location.pathname === href;
+  return (
+    <a
+      href={href}
+      onClick={(e) => {
+        e.preventDefault();
+        navigate(href);
+      }}
+      className={`text-sm font-medium transition-colors hover:text-black ${
+        active ? "text-black" : "text-[#525252]"
+      }`}
+    >
+      {children}
+    </a>
+  );
+}
+
 export function Header() {
   const [mounted, setMounted] = useState(false);
   const [scrolled, setScrolled] = useState(false);
+  const { user } = useSession();
 
   useEffect(() => {
     setMounted(true);
@@ -92,7 +134,15 @@ export function Header() {
     >
       <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-6 py-4 lg:px-12 lg:py-5">
         <Reveal className="shrink-0" delay={0}>
-          <a href="/" className="group" aria-label="Mezoir home">
+          <a
+            href="/"
+            className="group"
+            aria-label="Mezoir home"
+            onClick={(e) => {
+              e.preventDefault();
+              navigate("/");
+            }}
+          >
             <Logo size="md" />
           </a>
         </Reveal>
@@ -103,26 +153,31 @@ export function Header() {
         >
           <nav className="flex items-center gap-8">
             {NAV.map(({ label, href, ...rest }) => (
-              <a
+              <NavLink
                 key={label}
                 href={href}
-                {...("external" in rest && rest.external
-                  ? { target: "_blank", rel: "noopener noreferrer" }
-                  : {})}
-                className="text-sm font-medium text-[#525252] transition-colors hover:text-black"
+                external={"external" in rest && rest.external}
               >
                 {label}
-              </a>
+              </NavLink>
             ))}
           </nav>
         </Reveal>
 
         <Reveal className="flex shrink-0 items-center gap-3" delay={120}>
+          <span className="hidden rounded-full border border-[#e5e5e5] bg-white px-3 py-1 text-[11px] font-medium uppercase tracking-[0.08em] text-[#737373] sm:inline">
+            {MEZO_NETWORK.name}
+            {user ? " · in" : ""}
+          </span>
           <a
-            href="/#run-agent"
+            href="/app"
+            onClick={(e) => {
+              e.preventDefault();
+              navigate("/app");
+            }}
             className="hidden text-sm font-medium text-[#525252] transition-colors hover:text-black sm:inline"
           >
-            Run agent
+            Open app
           </a>
           {mounted ? (
             <WalletButton />

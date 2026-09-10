@@ -1,3 +1,6 @@
+import { navigate } from "@/lib/navigate";
+import type { MouseEvent } from "react";
+
 const FREE_FEATURES = [
   "All preset intents (btc_heavy, mezo_heavy, balanced, etc.)",
   "Streaming agent reasoning",
@@ -71,7 +74,12 @@ function CapsuleLink({
       className={`${base} ${styles}`}
       {...(external
         ? { target: "_blank", rel: "noopener noreferrer" }
-        : undefined)}
+        : {
+            onClick: (e: MouseEvent<HTMLAnchorElement>) => {
+              e.preventDefault();
+              navigate(href);
+            },
+          })}
     >
       {children}
     </a>
@@ -101,7 +109,7 @@ export function Pricing() {
           </div>
           <FeatureList items={FREE_FEATURES} />
           <div className="mt-auto pt-8">
-            <CapsuleLink href="/">Get started</CapsuleLink>
+            <CapsuleLink href="/app">Open the app</CapsuleLink>
           </div>
         </article>
 
@@ -141,7 +149,14 @@ export function Pricing() {
       </section>
 
       <footer className="mt-16 border-t border-[#e5e5e5] pt-8 text-center text-sm text-[#737373]">
-        <a href="/" className="text-[#e91e63] transition-colors hover:text-black">
+        <a
+          href="/"
+          onClick={(e) => {
+            e.preventDefault();
+            navigate("/");
+          }}
+          className="text-[#e91e63] transition-colors hover:text-black"
+        >
           Back to Mezoir
         </a>
         <span className="mx-2">·</span>

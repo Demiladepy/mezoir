@@ -5,7 +5,7 @@ import { waitForTransactionReceipt } from "wagmi/actions";
 
 import { MEZO_CHAIN_ID, MEZO_NETWORK, explorerTxUrl } from "@/lib/network";
 import { notifyPositionsUpdated } from "@/lib/events";
-import { useSession } from "@/components/sign-in";
+import { useSession } from "@/components/session";
 import {
   executeDelegated,
   fetchDelegatedReady,

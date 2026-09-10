@@ -46,7 +46,7 @@ If `gauge_preview.gauge` is null for your wallet, set `MEZO_TARGET_GAUGE_ADDRESS
 
 This is the path we ship for mainnet: **you sign locks and delegation; the agent votes and pokes.**
 
-1. Open https://mezoir.vercel.app
+1. Open https://mezoir.vercel.app/app
 2. **Connect wallet** (top right).
 3. **Sign in** — wallet signature challenge (required for My wallet).
 4. Open **Dashboard** — confirm it shows *your* address, not a shared operator wallet.

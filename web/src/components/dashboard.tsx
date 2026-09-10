@@ -4,6 +4,7 @@ import { AGENT_URL } from "@/lib/agent-url";
 import { authHeaders } from "@/lib/auth";
 import { POSITIONS_UPDATED } from "@/lib/events";
 import { EXPLORER_BASE } from "@/lib/network";
+import { useSession } from "@/components/session";
 
 const EXPLORER = EXPLORER_BASE;
 
@@ -85,29 +86,23 @@ function activitySummary(item: ActivityItem) {
   if (item.kind === "lock") {
     const asset = item.lock.contract === "veMEZO" ? "MEZO" : "BTC";
     return (
-      <>
-        <span aria-hidden>🔒</span>
-        <span>
-          {shortAddress(item.lock.owner)} locked {item.lock.amount.toFixed(4)} ve
-          {asset} #{item.lock.token_id}
-        </span>
-      </>
+      <span>
+        {shortAddress(item.lock.owner)} locked {item.lock.amount.toFixed(4)} ve
+        {asset} #{item.lock.token_id}
+      </span>
     );
   }
 
   const weight = (Number(item.vote.weight) / 1e18).toFixed(4);
   return (
-    <>
-      <span aria-hidden>🗳️</span>
-      <span>
-        {shortAddress(item.vote.voter)} voted with veMEZO #{item.vote.token_id} (
-        {weight} weight)
-      </span>
-    </>
+    <span>
+      {shortAddress(item.vote.voter)} voted with veMEZO #{item.vote.token_id} (
+      {weight} weight)
+    </span>
   );
 }
 
-function RecentActivityPanel() {
+export function RecentActivityPanel() {
   const [activity, setActivity] = useState<ActivityData | null>(null);
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const [fetching, setFetching] = useState(false);
@@ -302,13 +297,13 @@ function PositionsPanel({
         </div>
         <div className="group transition-transform duration-300 hover:scale-[1.01]">
           <p className="mb-2 text-xs uppercase tracking-[0.1em] text-[#737373]">
-            Operator
+            Wallet
           </p>
           <p className="font-mono text-2xl font-semibold tracking-tight text-black lg:text-3xl">
             {data.operator_address?.slice(0, 6)}…{data.operator_address?.slice(-4)}
           </p>
           <p className="mt-1 text-sm text-[#525252]">
-            {data.is_operator === false ? "Your wallet" : "Agent wallet"}
+            {data.is_operator === false ? "Your positions" : "Shared demo wallet"}
           </p>
         </div>
       </div>
@@ -348,12 +343,18 @@ function PositionsPanel({
   );
 }
 
-export function Dashboard() {
+export function Dashboard({
+  requireSession = false,
+}: {
+  requireSession?: boolean;
+}) {
   const [data, setData] = useState<DashboardData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const { address } = useAccount();
+  const { user, checked } = useSession();
 
   const fetchDashboard = useCallback(async () => {
+    if (requireSession && !user) return;
     const url = address
       ? `${AGENT_URL}/agent/dashboard?address=${address}`
       : `${AGENT_URL}/agent/dashboard`;
@@ -366,9 +367,14 @@ export function Dashboard() {
     } catch {
       setError("Couldn't reach agent");
     }
-  }, [address]);
+  }, [address, requireSession, user]);
 
   useEffect(() => {
+    if (requireSession && checked && !user) {
+      setData(null);
+      setError(null);
+      return;
+    }
     let cancelled = false;
     const run = async () => {
       await fetchDashboard();
@@ -383,7 +389,24 @@ export function Dashboard() {
       clearInterval(interval);
       window.removeEventListener(POSITIONS_UPDATED, onUpdated);
     };
-  }, [fetchDashboard]);
+  }, [fetchDashboard, requireSession, checked, user]);
+
+  if (requireSession && checked && !user) {
+    return (
+      <>
+        <section className="mezo-card p-8 lg:p-10">
+          <h2 className="text-sm font-medium uppercase tracking-[0.1em] text-black">
+            Your positions
+          </h2>
+          <p className="mt-4 max-w-lg text-sm leading-relaxed text-[#525252]">
+            Sign in above to load veBTC, veMEZO, and boost votes for this wallet.
+            Until then the agent will not treat a typed address as yours.
+          </p>
+        </section>
+        <RecentActivityPanel />
+      </>
+    );
+  }
 
   return (
     <>

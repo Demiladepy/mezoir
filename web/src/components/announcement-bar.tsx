@@ -1,4 +1,5 @@
 import { MEZO_NETWORK } from "@/lib/network";
+import { navigate } from "@/lib/navigate";
 
 export function AnnouncementBar() {
   return (
@@ -6,12 +7,14 @@ export function AnnouncementBar() {
       <p className="px-4 py-2.5 text-xs text-[#525252] sm:text-sm">
         Mezoir is live on Mezo {MEZO_NETWORK.name} · User-owned ve positions ·{" "}
         <a
-          href="https://github.com/Demiladepy/mezoir"
-          target="_blank"
-          rel="noopener noreferrer"
+          href="/app"
+          onClick={(e) => {
+            e.preventDefault();
+            navigate("/app");
+          }}
           className="font-medium text-[#e91e63] underline-offset-2 hover:underline"
         >
-          View on GitHub
+          Open the app
         </a>
       </p>
     </div>

@@ -1,9 +1,10 @@
 import { MezoVideo } from "@/components/mezo-video";
 import { Reveal } from "@/components/motion";
+import { navigate } from "@/lib/navigate";
 import { MEZO_NETWORK } from "@/lib/network";
 
 function scrollToAgent() {
-  document.getElementById("run-agent")?.scrollIntoView({ behavior: "smooth" });
+  navigate("/app#run-agent");
 }
 
 export function HeroSection() {
@@ -47,6 +48,10 @@ export function HeroSection() {
               </button>
               <a
                 href="/pricing"
+                onClick={(e) => {
+                  e.preventDefault();
+                  navigate("/pricing");
+                }}
                 className="mezo-cta-secondary inline-flex items-center px-7 py-3.5 text-sm font-medium"
               >
                 View pricing

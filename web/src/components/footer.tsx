@@ -1,5 +1,7 @@
 import { AGENT_URL } from "@/lib/agent-url";
 import { EXPLORER_BASE, MEZO_NETWORK } from "@/lib/network";
+import { navigate } from "@/lib/navigate";
+import type { MouseEvent } from "react";
 
 const GITHUB = "https://github.com/Demiladepy/mezoir";
 const DOCS = `${GITHUB}/tree/main/docs`;
@@ -28,7 +30,12 @@ function FooterLink({
       href={href}
       {...(isExternal
         ? { target: "_blank", rel: "noopener noreferrer" }
-        : {})}
+        : {
+            onClick: (e: MouseEvent<HTMLAnchorElement>) => {
+              e.preventDefault();
+              navigate(href);
+            },
+          })}
       className="text-sm text-[#a3a3a3] transition-colors duration-200 hover:text-white"
     >
       {children}
@@ -172,11 +179,10 @@ export function Footer() {
           <FooterColumn
             title="Product"
             links={[
-              { href: LIVE_APP, label: "Live app" },
-              { href: "/#run-agent", label: "Run the agent", external: false },
+              { href: "/app", label: "Open app", external: false },
+              { href: "/app#run-agent", label: "Run the agent", external: false },
               { href: "/pricing", label: "Pricing", external: false },
-              { href: "/#run-agent", label: "My wallet path", external: false },
-              { href: "/#run-agent", label: "Demo path (SSE)", external: false },
+              { href: "/app#run-agent", label: "My wallet path", external: false },
             ]}
           />
           <FooterColumn
