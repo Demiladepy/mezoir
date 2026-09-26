@@ -27,7 +27,7 @@ const FAQ = [
   },
   {
     q: "Is my wallet safe?",
-    a: "Mezoir uses Mezo's setAllowedManager pattern. You delegate execution to an operator the agent controls, but you can revoke at any time. The agent can only execute what your delegation explicitly allows.",
+    a: "On testnet, Mezoir uses setAllowedManager so the agent can vote without holding your NFT. On mainnet that setter is governor-only; you approve the agent on the veMEZO NFT instead. Approval also allows transfer of that NFT — revoke it after the vote if you want the agent limited to this run. The agent never holds your locked tokens.",
   },
   {
     q: "What about gas costs?",

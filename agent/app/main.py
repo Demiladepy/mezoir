@@ -84,6 +84,11 @@ class DelegatedVoteRequest(BaseModel):
     token_id: int | None = Field(
         None, description="veMEZO token to vote with; defaults to the newest one"
     )
+    ve_btc_token_id: int | None = Field(
+        None,
+        description="veBTC token to pokeBoost on mainnet; ignored on testnet",
+        gt=0,
+    )
     weight_wei: int | None = Field(None, gt=0)
     poke_only: bool = Field(
         False,
@@ -145,8 +150,15 @@ class ExecuteRequest(BaseModel):
 class PlanVoteRequest(BaseModel):
     user_address: str | None = Field(default=None)
     token_id: int = Field(..., gt=0)
+    ve_btc_token_id: int | None = Field(default=None, gt=0)
     gauge: str | None = Field(default=None)
     weight_wei: int | None = Field(default=None, gt=0)
+
+
+class PlanBoostRequest(BaseModel):
+    user_address: str | None = Field(default=None)
+    ve_btc_token_id: int = Field(..., gt=0)
+    ve_mezo_token_id: int = Field(..., gt=0)
 
 
 def echo_node(state: EchoState) -> EchoState:
@@ -594,12 +606,63 @@ async def plan_vote_endpoint(
         )
 
     weight = body.weight_wei or DEFAULT_VOTE_WEIGHT_WEI
-    txs = transactions.build_vote_and_poke(body.token_id, target, weight)
+    txs = transactions.build_vote_and_poke(
+        body.token_id,
+        target,
+        weight,
+        ve_btc_token_id=body.ve_btc_token_id,
+    )
     return {
         "token_id": body.token_id,
+        "ve_btc_token_id": body.ve_btc_token_id,
         "gauge": target,
         "gauge_reason": choice.get("reason"),
         "weight_wei": str(weight),
+        "signer": "user",
+        "transactions": txs,
+    }
+
+
+@app.post("/agent/plan_boost")
+async def plan_boost_endpoint(
+    body: PlanBoostRequest, signed_in: str | None = Depends(optional_user)
+):
+    """
+    Unsigned createBoostGauge + ERC721 approve, after lock receipts reveal token ids.
+
+    Mainnet only. Testnet still uses setAllowedManager in the initial plan.
+    Touches no keys and sends nothing on-chain.
+    """
+    user_address = resolve_caller(signed_in, body.user_address)
+    if not user_address:
+        raise HTTPException(status_code=400, detail="user_address is required")
+    if not voter.uses_boost_flow():
+        return {
+            "ve_btc_token_id": body.ve_btc_token_id,
+            "ve_mezo_token_id": body.ve_mezo_token_id,
+            "gauge": None,
+            "needs_create_boost_gauge": False,
+            "signer": "user",
+            "transactions": [],
+        }
+
+    mapped = await asyncio.to_thread(
+        voter.boost_gauge_for_vebtc, body.ve_btc_token_id
+    )
+    manager = accounts.operator_address()
+    if not manager:
+        raise HTTPException(status_code=500, detail="AGENT_OPERATOR_ADDRESS is not set")
+    try:
+        txs = transactions.build_post_lock_boost(
+            body.ve_btc_token_id, body.ve_mezo_token_id, manager
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=500, detail=str(e)) from e
+    return {
+        "ve_btc_token_id": body.ve_btc_token_id,
+        "ve_mezo_token_id": body.ve_mezo_token_id,
+        "gauge": mapped,
+        "needs_create_boost_gauge": mapped is None,
         "signer": "user",
         "transactions": txs,
     }
@@ -621,10 +684,9 @@ async def execute_delegated_endpoint(
     """
     Cast the gauge vote the plan promised, on a position the user owns.
 
-    This is the other half of the v0.2 flow: the user signs the lock and the
-    setAllowedManager delegation, then the agent votes with its own key as the
-    delegated manager. The position never leaves the user's wallet — the agent
-    cannot withdraw or transfer it.
+    This is the other half of the v0.2 flow: the user signs the lock and
+    authorisation (setAllowedManager on testnet, ERC721 approve on mainnet), then
+    the agent votes with its own key. The position never leaves the user's wallet.
     """
     user_address = accounts.normalize(
         resolve_caller(signed_in, body.user_address)
@@ -659,6 +721,24 @@ async def execute_delegated_endpoint(
             detail=f"veMEZO #{token_id} is not owned by {user_address}",
         )
 
+    if voter.uses_boost_flow():
+        approved = await asyncio.to_thread(
+            vemezo.is_operator_approved, token_id, accounts.operator_address()
+        )
+        if approved is None:
+            raise HTTPException(
+                status_code=502,
+                detail=f"could not read approval of veMEZO #{token_id}",
+            )
+        if not approved:
+            raise HTTPException(
+                status_code=403,
+                detail=(
+                    f"veMEZO #{token_id} is not approved for the agent; "
+                    "sign ERC721 approve first"
+                ),
+            )
+
     try:
         await asyncio.to_thread(delegated.assert_vote_ready)
     except RuntimeError as e:
@@ -666,20 +746,27 @@ async def execute_delegated_endpoint(
 
     if body.poke_only:
         try:
-            details = await asyncio.to_thread(voter.poke, token_id)
+            if voter.uses_boost_flow() and body.ve_btc_token_id:
+                details = await asyncio.to_thread(
+                    voter.apply_boost, body.ve_btc_token_id
+                )
+            else:
+                details = await asyncio.to_thread(voter.poke, token_id)
         except Exception as e:
             raise HTTPException(status_code=502, detail=f"poke failed: {e}") from e
-        poke_hash = details["tx_hash"]
+        poke_hash = details.get("poke_boost_tx_hash") or details["tx_hash"]
         return {
             "token_id": token_id,
+            "ve_btc_token_id": body.ve_btc_token_id,
             "weight_wei": str(body.weight_wei or strategy.DEFAULT_VOTE_WEIGHT_WEI),
             "gauge_name": None,
             "gauge_address": None,
             "gauge_reason": "poke-only retry",
             "gauge_strategy": voter.GAUGE_STRATEGY,
             "poke_only": True,
-            "poke_tx_hash": poke_hash,
-            "poke_error": None,
+            "poke_tx_hash": details.get("poke_tx_hash") or details.get("tx_hash"),
+            "poke_boost_tx_hash": details.get("poke_boost_tx_hash"),
+            "poke_error": details.get("poke_error"),
             "tx_hash": poke_hash,
             "block_number": details.get("block_number"),
             "explorer_url": _explorer_tx_url(poke_hash),
@@ -708,7 +795,18 @@ async def execute_delegated_endpoint(
             detail=f"no gauge to vote for: {choice['reason']}",
         )
     try:
-        details = await asyncio.to_thread(voter.vote_and_poke, token_id, target, weight)
+        if body.ve_btc_token_id:
+            details = await asyncio.to_thread(
+                voter.vote_and_poke,
+                token_id,
+                target,
+                weight,
+                ve_btc_token_id=body.ve_btc_token_id,
+            )
+        else:
+            details = await asyncio.to_thread(
+                voter.vote_and_poke, token_id, target, weight
+            )
     except Exception as e:
         users.clear_delegated_vote_cooldown(user_address)
         raise HTTPException(status_code=502, detail=f"vote failed: {e}") from e
@@ -716,6 +814,7 @@ async def execute_delegated_endpoint(
     summary = await asyncio.to_thread(voter.gauge_summary, target)
     return {
         "token_id": token_id,
+        "ve_btc_token_id": body.ve_btc_token_id,
         "weight_wei": str(weight),
         "gauge_name": summary.get("gauge_name"),
         "gauge_address": summary.get("gauge_address"),
@@ -723,6 +822,7 @@ async def execute_delegated_endpoint(
         "gauge_strategy": choice["strategy"],
         "poke_only": False,
         "poke_tx_hash": details.get("poke_tx_hash"),
+        "poke_boost_tx_hash": details.get("poke_boost_tx_hash"),
         "poke_error": details.get("poke_error"),
         "tx_hash": details["tx_hash"],
         "block_number": details.get("block_number"),

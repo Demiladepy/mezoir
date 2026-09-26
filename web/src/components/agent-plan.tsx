@@ -10,6 +10,7 @@ import {
   executeDelegated,
   fetchDelegatedReady,
   fetchPlan,
+  fetchPlanBoost,
   fetchUserVotePlan,
   planIncludesDelegatedVote,
   signableTransactions,
@@ -99,6 +100,7 @@ export function AgentPlan({
   const [vote, setVote] = useState<DelegatedVoteResult | null>(null);
   const [voteError, setVoteError] = useState<string | null>(null);
   const [lastMezoTokenId, setLastMezoTokenId] = useState<number | undefined>();
+  const [lastBtcTokenId, setLastBtcTokenId] = useState<number | undefined>();
   const [voteRetrying, setVoteRetrying] = useState(false);
   const [userVoteBusy, setUserVoteBusy] = useState(false);
   const [readiness, setReadiness] = useState<DelegatedReady | null>(null);
@@ -135,6 +137,7 @@ export function AgentPlan({
     setVote(null);
     setVoteError(null);
     setLastMezoTokenId(undefined);
+    setLastBtcTokenId(undefined);
     try {
       const result = await fetchPlan({
         intent,
@@ -163,7 +166,7 @@ export function AgentPlan({
   }, []);
 
   const castDelegatedVote = useCallback(
-    async (mezoTokenId?: number, pokeOnly = false) => {
+    async (mezoTokenId?: number, pokeOnly = false, btcTokenId?: number) => {
       if (!address || !plan) return;
       setVoteRetrying(true);
       setPhase("delegating");
@@ -173,6 +176,7 @@ export function AgentPlan({
           await executeDelegated({
             userAddress: address,
             tokenId: mezoTokenId,
+            veBtcTokenId: btcTokenId,
             pokeOnly,
           }),
         );
@@ -195,6 +199,7 @@ export function AgentPlan({
       const votePlan = await fetchUserVotePlan({
         userAddress: address,
         tokenId: lastMezoTokenId,
+        veBtcTokenId: lastBtcTokenId,
       });
       const hashes: `0x${string}`[] = [];
       for (const tx of votePlan.transactions) {
@@ -212,12 +217,14 @@ export function AgentPlan({
       }
       setVote({
         token_id: votePlan.token_id,
+        ve_btc_token_id: votePlan.ve_btc_token_id,
         weight_wei: votePlan.weight_wei,
         gauge_name: null,
         gauge_address: votePlan.gauge,
         gauge_reason: votePlan.gauge_reason,
         tx_hash: hashes[0],
-        poke_tx_hash: hashes[1],
+        poke_boost_tx_hash: hashes.length > 2 ? hashes[1] : null,
+        poke_tx_hash: hashes.length > 1 ? hashes[hashes.length - 1] : null,
         poke_error: null,
         block_number: null,
         explorer_url: explorerTxUrl(hashes[0]),
@@ -228,13 +235,15 @@ export function AgentPlan({
       setUserVoteBusy(false);
       notifyPositionsUpdated();
     }
-  }, [address, lastMezoTokenId, sendTransactionAsync, config]);
+  }, [address, lastMezoTokenId, lastBtcTokenId, sendTransactionAsync, config]);
 
   const handleSign = useCallback(async () => {
     setPhase("signing");
     setError(null);
 
     let mezoTokenId: number | undefined;
+    let btcTokenId: number | undefined =
+      plan?.chain_snapshot.operator_newest_token_id ?? undefined;
 
     for (let i = 0; i < txs.length; i += 1) {
       const entry = txs[i];
@@ -255,6 +264,9 @@ export function AgentPlan({
         if (entry.action === "lock_mezo") {
           mezoTokenId = tokenIdFromReceipt(receipt.logs);
         }
+        if (entry.action === "lock_btc") {
+          btcTokenId = tokenIdFromReceipt(receipt.logs) ?? btcTokenId;
+        }
         update(i, { status: "done" });
       } catch (e) {
         const message = e instanceof Error ? e.message : "transaction failed";
@@ -271,14 +283,76 @@ export function AgentPlan({
     }
 
     setLastMezoTokenId(mezoTokenId);
+    setLastBtcTokenId(btcTokenId);
+
+    if (
+      MEZO_NETWORK.isMainnet &&
+      address &&
+      mezoTokenId != null &&
+      btcTokenId != null
+    ) {
+      try {
+        const boost = await fetchPlanBoost({
+          userAddress: address,
+          veBtcTokenId: btcTokenId,
+          veMezoTokenId: mezoTokenId,
+        });
+        const extras: TxState[] = boost.transactions.map((tx) => ({
+          tx,
+          action: "boost_setup",
+          rationale:
+            "Create the boost gauge if missing, then approve the agent to vote.",
+          status: "pending",
+        }));
+        const syncExtras = (next: TxState[]) => {
+          setTxs((prev) => [
+            ...prev.filter((t) => t.action !== "boost_setup"),
+            ...next.map((t) => ({ ...t })),
+          ]);
+        };
+        syncExtras(extras);
+        for (let i = 0; i < extras.length; i += 1) {
+          extras[i] = { ...extras[i], status: "signing", error: undefined };
+          syncExtras(extras);
+          try {
+            const hash = await sendTransactionAsync({
+              chainId: extras[i].tx.chainId,
+              to: extras[i].tx.to,
+              data: extras[i].tx.data,
+              value: BigInt(extras[i].tx.value),
+            });
+            extras[i] = { ...extras[i], status: "confirming", hash };
+            syncExtras(extras);
+            const receipt = await waitForTransactionReceipt(config, { hash });
+            if (receipt.status === "reverted") {
+              throw new Error(`${extras[i].tx.label} reverted on-chain`);
+            }
+            extras[i] = { ...extras[i], status: "done", hash };
+            syncExtras(extras);
+          } catch (e) {
+            const message = e instanceof Error ? e.message : "transaction failed";
+            extras[i] = { ...extras[i], status: "failed", error: message };
+            syncExtras(extras);
+            setError(message);
+            setPhase("review");
+            return;
+          }
+        }
+      } catch (e) {
+        const message = e instanceof Error ? e.message : "could not build boost setup";
+        setError(message);
+        setPhase("review");
+        return;
+      }
+    }
 
     if (planIncludesDelegatedVote(plan?.plan ?? [])) {
-      await castDelegatedVote(mezoTokenId);
+      await castDelegatedVote(mezoTokenId, false, btcTokenId);
     } else {
       setPhase("done");
       notifyPositionsUpdated();
     }
-  }, [txs, sendTransactionAsync, config, update, plan, castDelegatedVote]);
+  }, [txs, sendTransactionAsync, config, update, plan, castDelegatedVote, address]);
 
   const agentSteps = useMemo(
     () => plan?.plan.filter((s) => s.signer === "agent") ?? [],
@@ -334,8 +408,9 @@ export function AgentPlan({
         <div>
           <h3 className="text-base font-semibold text-black">Sign it yourself</h3>
           <p className="mt-1 text-sm text-[#737373]">
-            The agent plans; your wallet signs. Positions are minted to you. The agent
-            is only authorised to vote and rebalance.
+            The agent plans; your wallet signs. Positions are minted to you. On
+            testnet the agent is an allowed manager; on mainnet you approve the
+            voting NFT so it can vote (that approval can also transfer the NFT).
           </p>
         </div>
         {wrongChain ? (
@@ -485,7 +560,7 @@ export function AgentPlan({
           {phase === "done" && (
             <div className="mt-5 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
               Done. Your positions are held by your wallet
-              {plan.manager_address ? (
+              {plan.manager_address && !MEZO_NETWORK.isMainnet ? (
                 <>
                   , with{" "}
                   <span className="font-mono text-xs">
@@ -494,6 +569,8 @@ export function AgentPlan({
                   </span>{" "}
                   authorised to vote on them.
                 </>
+              ) : MEZO_NETWORK.isMainnet ? (
+                ", with the agent approved to vote (you can revoke that NFT approval anytime)."
               ) : (
                 "."
               )}
@@ -511,9 +588,23 @@ export function AgentPlan({
                       vote {vote.tx_hash.slice(0, 10)}…{vote.tx_hash.slice(-8)}
                     </a>
                   </p>
+                  {vote.poke_boost_tx_hash && (
+                    <p>
+                      Boost applied (pokeBoost).{" "}
+                      <a
+                        href={explorerTxUrl(vote.poke_boost_tx_hash as `0x${string}`)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="font-mono text-xs underline"
+                      >
+                        pokeBoost {vote.poke_boost_tx_hash.slice(0, 10)}…
+                        {vote.poke_boost_tx_hash.slice(-8)}
+                      </a>
+                    </p>
+                  )}
                   {vote.poke_tx_hash && (
                     <p>
-                      Boost applied (poke).{" "}
+                      Votes refreshed (poke).{" "}
                       <a
                         href={explorerTxUrl(vote.poke_tx_hash as `0x${string}`)}
                         target="_blank"
@@ -533,7 +624,9 @@ export function AgentPlan({
                   {vote.poke_error && (
                     <button
                       type="button"
-                      onClick={() => castDelegatedVote(vote.token_id, true)}
+                      onClick={() =>
+                        castDelegatedVote(vote.token_id, true, lastBtcTokenId)
+                      }
                       disabled={voteRetrying}
                       className="mt-2 rounded-xl bg-amber-900 px-4 py-2 text-xs font-medium text-white disabled:opacity-50"
                     >
@@ -548,8 +641,8 @@ export function AgentPlan({
           {phase === "done" && voteError && (
             <div className="mt-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
               <p>
-                Your positions are locked and delegated, but the agent could not cast
-                the vote: {voteError}
+                Your positions are locked, but the agent could not cast the vote:{" "}
+                {voteError}
               </p>
               {lastMezoTokenId == null && (
                 <p className="mt-2 text-xs">
@@ -560,7 +653,9 @@ export function AgentPlan({
               <div className="mt-3 flex flex-wrap gap-2">
                 <button
                   type="button"
-                  onClick={() => castDelegatedVote(lastMezoTokenId, false)}
+                  onClick={() =>
+                    castDelegatedVote(lastMezoTokenId, false, lastBtcTokenId)
+                  }
                   disabled={voteRetrying || userVoteBusy}
                   className="rounded-xl bg-amber-900 px-4 py-2 text-xs font-medium text-white disabled:opacity-50"
                 >

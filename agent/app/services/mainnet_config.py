@@ -38,9 +38,9 @@ def _deploy_block(w3: Web3, address: str) -> int:
 
 def verify(*, rpc_url: str | None = None) -> dict[str, Any]:
     """
-    Confirm mainnet Voter, ve proxies, and subgraph start blocks against RPC.
+    Confirm mainnet BoostVoter, ve proxies, and subgraph start blocks against RPC.
 
-    Returns `verified: true` when Voter.ve() matches canonical veBTC and bytecode exists.
+    Returns `verified: true` when BoostVoter.ve() matches canonical veMEZO and bytecode exists.
     """
     rpc = (
         rpc_url
@@ -72,6 +72,7 @@ def verify(*, rpc_url: str | None = None) -> dict[str, Any]:
         issues.append(f"expected chain id 31612, got {chain_id}")
 
     voter_addr = expected["VOTER"]
+    vemezo_addr = expected["VEMEZO_PROXY"]
     vebtc_addr = expected["VEBTC_PROXY"]
 
     try:
@@ -87,16 +88,16 @@ def verify(*, rpc_url: str | None = None) -> dict[str, Any]:
             "totalWeight": str(voter.functions.totalWeight().call()),
         }
         if Web3.to_checksum_address(ve_from_voter) != Web3.to_checksum_address(
-            vebtc_addr
+            vemezo_addr
         ):
-            issues.append(f"Voter.ve()={ve_from_voter} != veBTC {vebtc_addr}")
+            issues.append(f"Voter.ve()={ve_from_voter} != veMEZO {vemezo_addr}")
     except Exception as e:
         issues.append(f"Voter verification failed: {e}")
 
     blocks: dict[str, int] = {}
     for label, addr in (
         ("VeBTC", vebtc_addr),
-        ("VeMEZO", expected["VEMEZO_PROXY"]),
+        ("VeMEZO", vemezo_addr),
         ("Voter", voter_addr),
     ):
         try:

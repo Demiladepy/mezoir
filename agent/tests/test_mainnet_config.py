@@ -7,11 +7,11 @@ from app.services import contracts, mainnet_config
 
 def test_verify_success_when_voter_ve_matches(monkeypatch):
     voter_addr = contracts.MAINNET_VOTER
-    vebtc_addr = contracts.MAINNET_VEBTC
+    vemezo_addr = contracts.MAINNET_VEMEZO
 
     class _VoterFns:
         def ve(self):
-            return type("R", (), {"call": lambda s: vebtc_addr})()
+            return type("R", (), {"call": lambda s: vemezo_addr})()
 
         def length(self):
             return type("R", (), {"call": lambda s: 0})()
@@ -48,7 +48,7 @@ def test_verify_success_when_voter_ve_matches(monkeypatch):
 
     out = mainnet_config.verify(rpc_url="https://example.invalid")
     assert out["verified"] is True
-    assert out["voter_state"]["ve"] == vebtc_addr
+    assert out["voter_state"]["ve"] == vemezo_addr
 
 
 def test_verify_fails_when_ve_mismatch(monkeypatch):

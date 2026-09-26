@@ -1,8 +1,10 @@
 # Mainnet template — copy to subgraph.yaml, then deploy.
 # goldsky subgraph deploy mezoir/0.1.0-mainnet
 #
-# Voter = VeBTCVoter (Mezo docs). Verify: python agent/scripts/resolve_mainnet_config.py
-# Start blocks from binary search on mainnet RPC (2026-03-09).
+# Voter = BoostVoter (veMEZO votes to boost veBTC). Legacy VeBTCVoter is
+# 0x3A4a6919F70e5b0aA32401747C471eCfe2322C1b (start 2234599) and is not
+# the vote surface. Verify: python agent/scripts/resolve_mainnet_config.py
+# Start blocks from binary search on mainnet RPC.
 
 specVersion: 0.0.4
 schema:
@@ -58,9 +60,9 @@ dataSources:
     name: Voter
     network: mezo-mainnet
     source:
-      address: "0x3A4a6919F70e5b0aA32401747C471eCfe2322C1b"
+      address: "0x2Ba614a598Cffa5a19d683cDCA97bac3a49313d1"
       abi: Voter
-      startBlock: 2234599
+      startBlock: 5184186
     mapping:
       kind: ethereum/events
       apiVersion: 0.0.7

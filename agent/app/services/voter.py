@@ -5,13 +5,22 @@ Mezo Earn is a two-token ve(3,3) system. veBTC carries the base voting weight; v
 carries no governance power of its own and exists only to *boost* veBTC positions, up
 to 5x. Every veBTC NFT gets its own boost gauge, and veMEZO holders vote on those
 gauges. So a veMEZO position votes for a gauge address directly — there is no
-pool-to-gauge indirection on this Voter, and `gauges(address)` is deliberately absent
-from it (the separate veBTC Voter has one; this is not that contract).
+pool-to-gauge indirection. BoostVoter enumerates gauges with `gauges(uint256)`. The
+legacy VeBTCVoter is a different contract and is only poked after pokeBoost.
+
+On mainnet the vote contract is BoostVoter, not the legacy VeBTCVoter. veMEZO
+votes there; `boostableTokenIdToGauge(veBtcTokenId)` maps a position to its gauge
+(zero until `createBoostGauge`). After `vote`, the flow is `pokeBoost(veBtcTokenId)`
+then `poke(veBtcTokenId)` on the legacy veBTC voter if that position already has
+votes. Both pokes are permissionless.
+
+On testnet there is a single Voter and `vote` + `poke(veMezoTokenId)` is still the
+unit of work.
 
 Two consequences the old MockGauge code got wrong:
 
-- A vote alone does nothing. The boosted weight only takes effect once the position is
-  **poked**, which is a second transaction. `vote_and_poke` is the honest unit of work.
+- A vote alone does nothing. Boosted weight only takes effect once the position is
+  **poked**. `vote_and_poke` is the honest unit of work.
 - Voting is epoch-scoped. Epochs run 7 days from Thursday 00:00 UTC — the same boundary
   `locks.py` snaps lock durations to — and `lastVoted` decides whether a fresh vote is
   even allowed this epoch.
@@ -40,7 +49,22 @@ def default_voter_address(*, network_name: str | None = None) -> str:
 
 
 VOTER_ADDRESS = os.getenv("MEZO_VOTER_ADDRESS") or default_voter_address()
+VEBTC_VOTER_ADDRESS = os.getenv("MEZO_VEBTC_VOTER_ADDRESS") or contracts.default_vebtc_voter(
+    network_name=_NETWORK.name
+)
+BOOST_FACTORY_ADDRESS = (
+    os.getenv("MEZO_BOOST_FACTORY_ADDRESS") or contracts.default_boost_factory(
+        network_name=_NETWORK.name
+    )
+    or ""
+)
 OPERATOR_PK = os.getenv("AGENT_OPERATOR_PRIVATE_KEY", "")
+
+
+def uses_boost_flow() -> bool:
+    """Mainnet BoostVoter: pokeBoost + veBTC poke, NFT approve instead of allowedManager."""
+    return network.get_network().is_mainnet
+
 
 ABI_PATH = Path(__file__).parent.parent / "abis" / "voter.json"
 with open(ABI_PATH) as f:
@@ -85,6 +109,20 @@ def _w3() -> Web3:
 def _contract(w3: Web3):
     return w3.eth.contract(
         address=Web3.to_checksum_address(VOTER_ADDRESS), abi=VOTER_ABI
+    )
+
+
+def _vebtc_voter_contract(w3: Web3):
+    return w3.eth.contract(
+        address=Web3.to_checksum_address(VEBTC_VOTER_ADDRESS), abi=VOTER_ABI
+    )
+
+
+def _is_zero(address: str | None) -> bool:
+    if not address:
+        return True
+    return Web3.to_checksum_address(address) == Web3.to_checksum_address(
+        contracts.ZERO_ADDRESS
     )
 
 
@@ -206,17 +244,55 @@ def has_voted_this_epoch(token_id: int, now: int) -> bool:
     return locks.week_start(voted_at) == locks.week_start(now)
 
 
+def boost_gauge_for_vebtc(token_id: int) -> Optional[str]:
+    """
+    The boost gauge for this veBTC token on BoostVoter.
+
+    A fresh position returns the zero address until the owner (or an approved operator)
+    calls createBoostGauge. None means the read failed or there is no gauge yet.
+    """
+    try:
+        w3 = _w3()
+        gauge = _contract(w3).functions.boostableTokenIdToGauge(int(token_id)).call()
+        if _is_zero(gauge):
+            return None
+        return Web3.to_checksum_address(gauge)
+    except Exception as e:
+        print(f"boost_gauge_for_vebtc({token_id}) failed: {e}")
+        return None
+
+
 def discover_gauges(limit: int = 25, lookback_blocks: int = 8_000) -> list[str]:
     """
     Live gauge addresses, newest activity first.
 
-    The usual enumeration getters (`pools(uint256)`, `gauges(address)`) revert on this
-    Voter, so gauges are harvested from recent `Voted` logs and then verified with
-    isGauge/isAlive. That yields gauges people are actually voting on, which is the set
-    worth considering anyway.
+    BoostVoter enumerates with gauges(uint256). Fall back to Goldsky then Voted logs
+    when that getter is missing (testnet Voter) or empty.
     """
     found: list[str] = []
     seen: set[str] = set()
+
+    try:
+        w3 = _w3()
+        c = _contract(w3)
+        n = int(c.functions.length().call())
+        for i in range(min(max(n, 0), limit)):
+            try:
+                gauge = c.functions.gauges(i).call()
+            except Exception:
+                break
+            if _is_zero(gauge):
+                continue
+            key = Web3.to_checksum_address(gauge)
+            if key in seen:
+                continue
+            if is_alive(key):
+                seen.add(key)
+                found.append(key)
+                if len(found) >= limit:
+                    return found
+    except Exception as e:
+        print(f"discover_gauges gauges(uint256) failed: {e}")
 
     try:
         from app.services import goldsky
@@ -350,8 +426,8 @@ def poke(token_id: int) -> dict[str, Any]:
     """
     Refresh the position so a cast vote actually applies.
 
-    Without this the boost never takes effect, so it is part of voting rather than an
-    optimisation to add later.
+    On testnet this pokes the veMEZO token on the same Voter. On mainnet, call
+    apply_boost(ve_btc_token_id) instead — pokeBoost then poke on VeBTCVoter.
     """
     w3 = _w3()
     account = _account(w3)
@@ -361,11 +437,71 @@ def poke(token_id: int) -> dict[str, Any]:
     return result
 
 
+def poke_boost(ve_btc_token_id: int) -> dict[str, Any]:
+    """Apply the veMEZO boost to this veBTC position. Permissionless."""
+    w3 = _w3()
+    account = _account(w3)
+    fn = _contract(w3).functions.pokeBoost(int(ve_btc_token_id))
+    result = _send(w3, account, fn, gas=900_000)
+    result["token_id"] = int(ve_btc_token_id)
+    return result
+
+
+def poke_vebtc(ve_btc_token_id: int) -> dict[str, Any]:
+    """Refresh existing veBTC votes with the updated (boosted) voting power."""
+    w3 = _w3()
+    account = _account(w3)
+    fn = _vebtc_voter_contract(w3).functions.poke(int(ve_btc_token_id))
+    result = _send(w3, account, fn, gas=900_000)
+    result["token_id"] = int(ve_btc_token_id)
+    return result
+
+
+def vebtc_used_weight(ve_btc_token_id: int) -> int:
+    try:
+        w3 = _w3()
+        return int(
+            _vebtc_voter_contract(w3).functions.usedWeights(int(ve_btc_token_id)).call()
+        )
+    except Exception as e:
+        print(f"vebtc_used_weight({ve_btc_token_id}) failed: {e}")
+        return 0
+
+
+def apply_boost(ve_btc_token_id: int) -> dict[str, Any]:
+    """
+    pokeBoost, then poke on the veBTC voter if that position already has votes.
+
+    Both calls are permissionless. A failed second poke is reported, not a discarded
+    boost — pokeBoost already applied.
+    """
+    boosted = poke_boost(ve_btc_token_id)
+    out = dict(boosted)
+    out["poke_boost_tx_hash"] = boosted["tx_hash"]
+    out["poke_tx_hash"] = None
+    out["poke_error"] = None
+    try:
+        if vebtc_used_weight(ve_btc_token_id) > 0:
+            out["poke_tx_hash"] = poke_vebtc(ve_btc_token_id)["tx_hash"]
+    except Exception as e:
+        out["poke_error"] = str(e)
+        print(f"apply_boost: pokeBoost landed but veBTC poke failed for {ve_btc_token_id}: {e}")
+    return out
+
+
 def vote_and_poke(
-    token_id: int, gauge: str, weight: int = FULL_WEIGHT
+    token_id: int,
+    gauge: str,
+    weight: int = FULL_WEIGHT,
+    *,
+    ve_btc_token_id: int | None = None,
 ) -> dict[str, Any]:
     """
-    The honest unit of work: vote, then poke so the boost applies.
+    The honest unit of work: vote, then apply the boost.
+
+    Testnet: poke(veMEZO tokenId) on the same Voter.
+    Mainnet: pokeBoost(veBTC tokenId) then poke(veBTC tokenId) on VeBTCVoter if that
+    position already has votes.
 
     A failed poke is reported without discarding the vote — the vote is on-chain and
     real, and poke can be retried by anyone.
@@ -373,7 +509,18 @@ def vote_and_poke(
     voted = vote(token_id, gauge, weight)
     out = dict(voted)
     out["poke_tx_hash"] = None
+    out["poke_boost_tx_hash"] = None
     out["poke_error"] = None
+    if uses_boost_flow() and ve_btc_token_id:
+        try:
+            applied = apply_boost(int(ve_btc_token_id))
+            out["poke_boost_tx_hash"] = applied.get("poke_boost_tx_hash")
+            out["poke_tx_hash"] = applied.get("poke_tx_hash")
+            out["poke_error"] = applied.get("poke_error")
+        except Exception as e:
+            out["poke_error"] = str(e)
+            print(f"vote_and_poke: vote landed but pokeBoost failed for {ve_btc_token_id}: {e}")
+        return out
     try:
         out["poke_tx_hash"] = poke(token_id)["tx_hash"]
     except Exception as e:
@@ -500,10 +647,8 @@ def owns_gauge(gauge: str, owner: str) -> bool:
     """
     Whether `owner` holds the veBTC position this boost gauge tracks.
 
-    Best effort. Each gauge reports totalSupply() == 1, one per veBTC NFT, so a
-    non-zero balance identifies the owner. There is no tokenId-to-gauge getter on the
-    Voter, so a gauge nobody has voted on cannot be found this way at all — see
-    select_gauge's fallback.
+    Best effort on testnet, where there is no tokenId-to-gauge getter. On mainnet
+    prefer boost_gauge_for_vebtc — that mapping exists even before anyone has voted.
     """
     try:
         w3 = _w3()
@@ -546,6 +691,41 @@ def select_gauge(
                 "strategy": "configured",
                 "considered": 1,
             })
+
+    if chosen_strategy == "self" and owner and uses_boost_flow():
+        from app.services import vebtc
+
+        positions = vebtc.list_operator_positions(owner)
+        for pos in positions:
+            mapped = boost_gauge_for_vebtc(int(pos["token_id"]))
+            if mapped and is_alive(mapped):
+                target = Web3.to_checksum_address(mapped)
+                return _remember({
+                    "gauge": target,
+                    "reason": (
+                        f"BoostVoter.boostableTokenIdToGauge maps veBTC "
+                        f"#{pos['token_id']} to this gauge, so the vote boosts "
+                        "the caller's own position"
+                    ),
+                    "strategy": "self",
+                    "considered": len(positions),
+                })
+        if positions:
+            return _remember({
+                "gauge": None,
+                "reason": (
+                    "this veBTC position has no boost gauge yet; the owner must "
+                    "call createBoostGauge on BoostVoter first"
+                ),
+                "strategy": "self",
+                "considered": len(positions),
+            })
+        return _remember({
+            "gauge": None,
+            "reason": "no veBTC position to self-boost; lock BTC first",
+            "strategy": "self",
+            "considered": 0,
+        })
 
     candidates = discover_gauges(limit=_SELECTION_SLATE)
     if not candidates:

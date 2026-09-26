@@ -41,6 +41,7 @@ export interface PlanResponse {
     operator_address: string | null;
     operator_position_count: number | null;
     operator_total_locked_btc: number | null;
+    operator_newest_token_id?: number | null;
     mezo_position_count: number | null;
     mezo_total_locked: number | null;
     is_operator?: boolean;
@@ -124,6 +125,7 @@ export async function fetchPlan(params: {
 
 export interface DelegatedVoteResult {
   token_id: number;
+  ve_btc_token_id?: number | null;
   weight_wei: string;
   gauge_name: string | null;
   gauge_address?: string | null;
@@ -131,14 +133,15 @@ export interface DelegatedVoteResult {
   poke_only?: boolean;
   tx_hash: string;
   poke_tx_hash?: string | null;
+  poke_boost_tx_hash?: string | null;
   poke_error?: string | null;
   block_number: number | null;
   explorer_url: string;
 }
 
 /**
- * Ask the agent to cast the gauge vote under its delegation, now that the user has
- * signed the lock and the setAllowedManager authorisation.
+ * Ask the agent to cast the gauge vote now that the user has signed the lock and
+ * authorisation (setAllowedManager on testnet, ERC721 approve on mainnet).
  */
 export async function executeDelegated(params: {
   userAddress: string;
@@ -148,6 +151,8 @@ export async function executeDelegated(params: {
    * ran concurrently.
    */
   tokenId?: number;
+  /** veBTC token to pokeBoost on mainnet. */
+  veBtcTokenId?: number;
   /** Retry poke after vote landed but boost did not apply. */
   pokeOnly?: boolean;
   signal?: AbortSignal;
@@ -158,6 +163,7 @@ export async function executeDelegated(params: {
     body: JSON.stringify({
       user_address: params.userAddress,
       ...(params.tokenId != null ? { token_id: params.tokenId } : {}),
+      ...(params.veBtcTokenId != null ? { ve_btc_token_id: params.veBtcTokenId } : {}),
       ...(params.pokeOnly ? { poke_only: true } : {}),
     }),
     signal: params.signal,
@@ -180,9 +186,11 @@ export async function executeDelegated(params: {
 export async function fetchUserVotePlan(params: {
   userAddress: string;
   tokenId: number;
+  veBtcTokenId?: number;
   signal?: AbortSignal;
 }): Promise<{
   token_id: number;
+  ve_btc_token_id?: number | null;
   gauge: string;
   gauge_reason?: string;
   weight_wei: string;
@@ -194,11 +202,47 @@ export async function fetchUserVotePlan(params: {
     body: JSON.stringify({
       user_address: params.userAddress,
       token_id: params.tokenId,
+      ...(params.veBtcTokenId != null ? { ve_btc_token_id: params.veBtcTokenId } : {}),
     }),
     signal: params.signal,
   });
   if (!res.ok) {
     let detail = `vote plan failed (${res.status})`;
+    try {
+      const body = await res.json();
+      if (body?.detail) detail = String(body.detail);
+    } catch {
+      // keep status-code message
+    }
+    throw new Error(detail);
+  }
+  return await res.json();
+}
+
+export async function fetchPlanBoost(params: {
+  userAddress: string;
+  veBtcTokenId: number;
+  veMezoTokenId: number;
+  signal?: AbortSignal;
+}): Promise<{
+  ve_btc_token_id: number;
+  ve_mezo_token_id: number;
+  gauge: string | null;
+  needs_create_boost_gauge: boolean;
+  transactions: UnsignedTx[];
+}> {
+  const res = await fetch(`${AGENT_URL}/agent/plan_boost`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeaders() },
+    body: JSON.stringify({
+      user_address: params.userAddress,
+      ve_btc_token_id: params.veBtcTokenId,
+      ve_mezo_token_id: params.veMezoTokenId,
+    }),
+    signal: params.signal,
+  });
+  if (!res.ok) {
+    let detail = `boost plan failed (${res.status})`;
     try {
       const body = await res.json();
       if (body?.detail) detail = String(body.detail);

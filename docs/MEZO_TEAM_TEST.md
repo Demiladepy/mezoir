@@ -114,8 +114,8 @@ Do **not** flip until testnet E2E above passes once with a real wallet.
 
 1. Deploy mainnet subgraph (see [RUNBOOK.md](./RUNBOOK.md)).
 2. Set Render + Vercel env from [env.mainnet.agent.example](./env.mainnet.agent.example) and [env.mainnet.web.example](./env.mainnet.web.example) **together**.
-3. Verify: `python scripts/resolve_mainnet_config.py` (Voter `0x3A4a6919…`, chain 31612).
+3. Verify: `python scripts/resolve_mainnet_config.py` (BoostVoter `0x2Ba614a598…`, `ve()` → veMEZO, chain 31612).
 4. Run audit against mainnet agent URL with `--user`.
 5. **One mainnet smoke test** — smallest practical BTC + 0.001 MEZO, same flow as above on https://explorer.mezo.org.
 
-Mainnet Voter: **`0x3A4a6919F70e5b0aA32401747C471eCfe2322C1b`** (VeBTCVoter, verified via `ve()` → mainnet veBTC).
+Mainnet BoostVoter: **`0x2Ba614a598Cffa5a19d683cDCA97bac3a49313d1`** (`ve()` → veMEZO). Legacy VeBTCVoter `0x3A4a6919…` is only for `poke` after `pokeBoost`. Gauge mapping: `boostableTokenIdToGauge(veBtcTokenId)`; create with `createBoostGauge(factory, tokenId, [], [])` on factory `0x4150DcE1…`. Agent voting uses ERC721 `approve`, not `setAllowedManager`.

@@ -6,8 +6,9 @@ agent. Here the agent stays a planner: it decides *what* should happen and hands
 calldata that the user's own wallet signs, so the position is owned by the user from
 the moment it is created.
 
-The agent then becomes the position's `allowedManager` — delegated to vote and
-rebalance — without ever holding the user's funds.
+The agent then becomes authorised to vote — on testnet via `setAllowedManager`, on
+mainnet via ERC721 `approve` of the veMEZO NFT (`setAllowedManager` is governor-only
+there and creates managed locks). Approval also allows transfers; the UI copy says so.
 
 These payloads are EIP-1193 shaped: `to` / `data` / `value` / `chainId`, with no
 `from`, `nonce`, or gas. The wallet fills those in. Never put a private key or a
@@ -149,8 +150,76 @@ def build_set_allowed_manager(manager_address: str, is_mezo: bool) -> list[Unsig
     ]
 
 
+def build_approve_nft(
+    spender: str, token_id: int, *, is_mezo: bool = True
+) -> list[UnsignedTx]:
+    """ERC721 approve — mainnet agent voting. Also permits transfer of that NFT."""
+    proxy = vemezo.VEMEZO_PROXY if is_mezo else vebtc.VEBTC_PROXY
+    abi = vemezo.VEMEZO_ABI if is_mezo else vebtc.VEBTC_ABI
+    symbol = "veMEZO" if is_mezo else "veBTC"
+    operator = Web3.to_checksum_address(spender)
+    to, data = _encode(proxy, abi, "approve", [operator, int(token_id)])
+    return [
+        _tx(
+            to,
+            data,
+            f"Approve agent on {symbol} #{token_id}",
+            f"Let {operator} vote with your {symbol} #{token_id}. This ERC721 "
+            f"approval can also transfer that NFT; revoke it after the vote if you "
+            f"want the agent limited to this run.",
+        )
+    ]
+
+
+def build_create_boost_gauge(ve_btc_token_id: int) -> list[UnsignedTx]:
+    """Create this veBTC position's boost gauge. Owner or approved operator signs."""
+    if not voter.BOOST_FACTORY_ADDRESS:
+        raise ValueError("MEZO_BOOST_FACTORY_ADDRESS is not configured")
+    if not voter.VOTER_ADDRESS:
+        raise ValueError("MEZO_VOTER_ADDRESS is not configured")
+    factory = Web3.to_checksum_address(voter.BOOST_FACTORY_ADDRESS)
+    to, data = _encode(
+        voter.VOTER_ADDRESS,
+        voter.VOTER_ABI,
+        "createBoostGauge",
+        [factory, int(ve_btc_token_id), [], []],
+    )
+    return [
+        _tx(
+            to,
+            data,
+            f"Create boost gauge for veBTC #{ve_btc_token_id}",
+            f"Mint the per-position gauge for veBTC #{ve_btc_token_id} so veMEZO "
+            f"votes can boost it. Fresh locks have no gauge until this runs.",
+        )
+    ]
+
+
+def build_post_lock_boost(
+    ve_btc_token_id: int,
+    ve_mezo_token_id: int,
+    manager_address: str,
+) -> list[UnsignedTx]:
+    """
+    Mainnet txs after locks mine: createBoostGauge if missing, then NFT approve.
+
+    Token ids are known only from lock receipts, so this is POST /agent/plan_boost,
+    not the initial plan.
+    """
+    txs: list[UnsignedTx] = []
+    mapped = voter.boost_gauge_for_vebtc(int(ve_btc_token_id))
+    if mapped is None:
+        txs.extend(build_create_boost_gauge(ve_btc_token_id))
+    txs.extend(build_approve_nft(manager_address, ve_mezo_token_id, is_mezo=True))
+    return txs
+
+
 def build_vote_and_poke(
-    token_id: int, gauge: str, weight_wei: int
+    token_id: int,
+    gauge: str,
+    weight_wei: int,
+    *,
+    ve_btc_token_id: int | None = None,
 ) -> list[UnsignedTx]:
     """
     Unsigned vote + poke so the user's wallet can pay gas.
@@ -167,23 +236,58 @@ def build_vote_and_poke(
         "vote",
         [int(token_id), [target], [int(weight_wei)]],
     )
-    poke_to, poke_data = _encode(
-        voter.VOTER_ADDRESS, voter.VOTER_ABI, "poke", [int(token_id)]
-    )
-    return [
+    txs = [
         _tx(
             vote_to,
             vote_data,
             "Vote on boost gauge",
             f"Direct veMEZO #{token_id} at {target[:6]}…{target[-4:]}. Your wallet pays gas.",
         ),
+    ]
+    if voter.uses_boost_flow() and ve_btc_token_id:
+        boost_to, boost_data = _encode(
+            voter.VOTER_ADDRESS,
+            voter.VOTER_ABI,
+            "pokeBoost",
+            [int(ve_btc_token_id)],
+        )
+        txs.append(
+            _tx(
+                boost_to,
+                boost_data,
+                "PokeBoost (apply boost)",
+                f"Apply the veMEZO boost to veBTC #{ve_btc_token_id}. Permissionless.",
+            )
+        )
+        poke_to, poke_data = _encode(
+            voter.VEBTC_VOTER_ADDRESS,
+            voter.VOTER_ABI,
+            "poke",
+            [int(ve_btc_token_id)],
+        )
+        txs.append(
+            _tx(
+                poke_to,
+                poke_data,
+                "Poke veBTC (refresh votes)",
+                f"Refresh existing votes on veBTC #{ve_btc_token_id} with the "
+                f"updated voting power.",
+            )
+        )
+        return txs
+
+    poke_to, poke_data = _encode(
+        voter.VOTER_ADDRESS, voter.VOTER_ABI, "poke", [int(token_id)]
+    )
+    txs.append(
         _tx(
             poke_to,
             poke_data,
             "Poke (apply boost)",
             f"Refresh boosted weight for veMEZO #{token_id} so the vote takes effect.",
-        ),
-    ]
+        )
+    )
+    return txs
 
 
 # Actions the agent performs itself, as the delegated manager — not user-signed.

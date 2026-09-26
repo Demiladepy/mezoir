@@ -88,8 +88,10 @@ cross-chain onboarding and real gauge integration are not started.** The shape:
 
 - `POST /agent/plan` decides what to do and returns **unsigned** calldata for the
   user's wallet to sign. It touches no keys and sends nothing on-chain.
-- The user's wallet owns the veNFT; the agent is authorised via `setAllowedManager` so
-  it can vote and rebalance without ever having custody.
+- The user's wallet owns the veNFT. On testnet the agent is authorised via
+  `setAllowedManager`. On mainnet that setter is governor-only (managed-lock
+  creation); the user ERC721-`approve`s the agent on the voting NFT instead.
+  Approval also allows transfers — the UI says so.
 - `services/transactions.py` builds those payloads. It must never see a private key.
 - `services/locks.py` holds the duration maths for both assets, shared by the planner
   and the executor. **If those two ever compute differently, the UI promises a duration
@@ -99,17 +101,18 @@ cross-chain onboarding and real gauge integration are not started.** The shape:
   and `is_operator` says which.
 
 - `POST /agent/execute_delegated` is the other half of the flow: after the user has
-  signed the lock and the delegation, the agent casts the gauge vote with its own key.
-  **It checks `ownerOf` before voting** — the chain enforces manager rights anyway, but
-  without that check any caller could make the operator spend gas voting with a
-  stranger's position. The ABIs have no `allowedManager` getter, so ownership is the
-  strongest off-chain guard available.
+  signed the lock and the authorisation, the agent casts the gauge vote with its own
+  key. **It checks `ownerOf` before voting** — without that check any caller could
+  make the operator spend gas voting with a stranger's position. On mainnet it also
+  checks ERC721 approval.
 
-The full user-owned run is: approve → `createLock` → `setAllowedManager` (all signed by
-the user, in that order — the delegation is meaningless before the position exists) →
-agent votes. `web/src/components/agent-plan.tsx` drives it, signing one transaction at a
-time and stopping the queue on the first failure, since every later step depends on an
-earlier one.
+The full user-owned run is: approve token → `createLock` (BTC then MEZO) → on testnet
+`setAllowedManager`; on mainnet `createBoostGauge` if the veBTC gauge is still zero,
+then ERC721 `approve(agent, veMezoTokenId)` → agent `vote` → `pokeBoost(veBtcTokenId)`
+→ `poke(veBtcTokenId)` on the legacy veBTC voter if that position already has votes.
+`web/src/components/agent-plan.tsx` drives it, signing one transaction at a time and
+stopping the queue on the first failure, since every later step depends on an earlier
+one.
 
 The v0.1 operator-signed path (`/agent/execute_stream`) is untouched and still runs the
 deployed demo.
@@ -180,15 +183,17 @@ reads, 165 offline tests, CI.
 
 Still blocking, and needing information this repo does not contain:
 
-1. **Gauge voting is wired to the real Voter and verified by simulation, but never
-   broadcast.** `services/voter.py` votes on `0x21d7bDF5a5929AD179F8cA0c9014A0B62ae6Bfd1`
-   with `vote(tokenId, address[] gauges, uint256[] weights)`, then **pokes** — Mezo Earn
-   applies no boost until the position is poked, so `vote_and_poke` is the unit of work.
-   veMEZO votes on gauge addresses directly; there is no pool indirection on this Voter.
-   No vote has actually been sent yet: every check so far is `eth_call`.
-   Still unknown: how to map a veBTC tokenId to its boost gauge. Every getter reverts,
-   so a gauge is only discoverable once somebody has voted on it, which makes self-boost
-   best-effort — `select_gauge` says so in its reason rather than voting for a stranger.
+1. **Gauge voting is wired, but never broadcast on mainnet.** Testnet votes on
+   `0x21d7bDF5a5929AD179F8cA0c9014A0B62ae6Bfd1` with `vote` then `poke(veMezoTokenId)`.
+   Mainnet votes on BoostVoter `0x2Ba614a598Cffa5a19d683cDCA97bac3a49313d1` (`ve()` →
+   veMEZO). `boostableTokenIdToGauge(veBtcTokenId)` maps a position to its gauge (zero
+   until the owner calls `createBoostGauge(factory, tokenId, [], [])` on factory
+   `0x4150DcE1c6d013fa7EBaf4fFCd879D08daA0CCAd`). After `vote`: `pokeBoost(veBtcTokenId)`
+   then `poke(veBtcTokenId)` on legacy VeBTCVoter `0x3A4a6919F70e5b0aA32401747C471eCfe2322C1b`
+   if that position already has votes. Both pokes are permissionless.
+   `select_gauge` uses the mapping for self-boost and refuses to vote for a stranger
+   when the caller's gauge does not exist yet. No vote has actually been sent on
+   mainnet: every check so far is `eth_call`.
 2. **Mainnet chain id, RPC and explorer** — the three env vars above.
 3. **veBTC/veMEZO mainnet proxy addresses** for `VEBTC_PROXY_ADDRESS` /
    `VEMEZO_PROXY_ADDRESS`; the current defaults are Matsnet.

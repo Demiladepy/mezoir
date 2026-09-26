@@ -2,7 +2,7 @@
 
 ## Done in software
 
-- [x] **Mainnet Voter resolved** — `contracts.MAINNET_VOTER`; verified via `GET /agent/ready/mainnet` and `scripts/resolve_mainnet_config.py`.
+- [x] **Mainnet Voter resolved** — BoostVoter `0x2Ba614a598…` (`ve()` → veMEZO); legacy VeBTCVoter kept for poke after pokeBoost.
 - [x] **Mainnet subgraph template** — `subgraph.mainnet.yaml` + `npm run deploy:mainnet` in `mezoir-subgraph/`.
 - [x] **Network-aware contract defaults** — `app/services/contracts.py` for veBTC, veMEZO, and Voter when env unset.
 - [x] **Production audit** — `python scripts/audit.py --base https://mezoir-1.onrender.com` (+ `--verify-mainnet`, `--user`, `--require-gauge`).

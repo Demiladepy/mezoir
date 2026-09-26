@@ -231,6 +231,34 @@ def owner_of_mezo(token_id: int) -> str | None:
         return None
 
 
+def is_operator_approved(token_id: int, operator: str | None = None) -> bool | None:
+    """
+    Whether `operator` is approved for this veMEZO NFT (token approve or setApprovalForAll).
+
+    None means the read failed — distinct from a definitive no, which would look like
+    the user never signed approve.
+    """
+    op = operator or os.environ.get("AGENT_OPERATOR_ADDRESS", "")
+    if not op:
+        return None
+    try:
+        w3 = _w3()
+        contract = _vemezo_contract(w3)
+        spender = Web3.to_checksum_address(op)
+        approved = Web3.to_checksum_address(
+            contract.functions.getApproved(int(token_id)).call()
+        )
+        if approved == spender:
+            return True
+        owner = Web3.to_checksum_address(
+            contract.functions.ownerOf(int(token_id)).call()
+        )
+        return bool(contract.functions.isApprovedForAll(owner, spender).call())
+    except Exception as e:
+        print(f"is_operator_approved({token_id}) failed: {e}")
+        return None
+
+
 def list_operator_positions_mezo(operator_address: str | None = None) -> list[dict]:
     try:
         addr_in = operator_address or os.environ.get("AGENT_OPERATOR_ADDRESS", "")

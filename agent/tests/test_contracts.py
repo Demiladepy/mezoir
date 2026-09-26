@@ -31,7 +31,9 @@ def test_mainnet_defaults():
     assert d["VEBTC_PROXY"] == contracts.MAINNET_VEBTC
     assert d["VEMEZO_PROXY"] == contracts.MAINNET_VEMEZO
     assert d["VOTER"] == contracts.MAINNET_VOTER
+    assert d["VEBTC_VOTER"] == contracts.MAINNET_VEBTC_VOTER
+    assert d["BOOST_FACTORY"] == contracts.MAINNET_BOOST_FACTORY
 
 
 def test_mainnet_start_blocks_present():
-    assert contracts.MAINNET_START_BLOCKS["Voter"] == 2_234_599
+    assert contracts.MAINNET_START_BLOCKS["Voter"] == 5_184_186

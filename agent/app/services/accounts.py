@@ -2,8 +2,9 @@
 Whose positions are we acting on?
 
 v0.1 read and wrote everything through the single agent operator wallet. v0.2 moves
-ownership to the user: the user's wallet owns the veNFT and delegates management to the
-operator via setAllowedManager. Reads therefore need a subject address that is usually
+ownership to the user: the user's wallet owns the veNFT and authorises the operator
+(testnet: setAllowedManager; mainnet: ERC721 approve on the voting NFT). Reads therefore
+need a subject address that is usually
 the connected user, and only falls back to the operator for the demo/legacy path.
 """
 

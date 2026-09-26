@@ -1,6 +1,6 @@
 import os
 
-from app.services import llm, vebtc, vemezo
+from app.services import llm, voter, vebtc, vemezo
 from app.services.decision import (
     explain_decision_llm,
     generate_lock_options,
@@ -63,18 +63,22 @@ def select_actions(intent: Intent, amount_btc: float) -> list[dict]:
     days = int(profile["btc_days"])
     lock_rationale = str(profile["rationale"])
     operator = os.environ.get("AGENT_OPERATOR_ADDRESS", "")
-    return [
+    actions = [
         {
             "type": "lock_btc",
             "params": {"amount_btc": amount_btc, "duration_days": days},
             "rationale": lock_rationale,
         },
-        {
-            "type": "set_allowed_manager",
-            "params": {"manager_address": operator},
-            "rationale": "Authorizing agent to manage the resulting veBTC position on user's behalf",
-        },
     ]
+    if not voter.uses_boost_flow():
+        actions.append(
+            {
+                "type": "set_allowed_manager",
+                "params": {"manager_address": operator},
+                "rationale": "Authorizing agent to manage the resulting veBTC position on user's behalf",
+            }
+        )
+    return actions
 
 
 def select_actions_with_decisions(
@@ -126,22 +130,25 @@ def select_actions_with_decisions(
     has_btc_action = chosen_action["type"] in {"lock_btc", "extend_unlock"}
     has_mezo_action = chosen_action["type"] in {"lock_mezo", "extend_unlock_mezo"}
 
-    if has_btc_action:
-        actions.append(
-            {
-                "type": "set_allowed_manager",
-                "params": {"manager_address": operator},
-                "rationale": "Authorizing agent to manage the resulting veBTC position on user's behalf",
-            }
-        )
-    if has_mezo_action:
-        actions.append(
-            {
-                "type": "set_allowed_manager_mezo",
-                "params": {"manager_address": operator},
-                "rationale": "Authorizing agent to manage the resulting veMEZO position on user's behalf",
-            }
-        )
+    # Testnet: setAllowedManager. Mainnet: that setter is governor-only; the user
+    # approves the veMEZO NFT after the lock receipt (POST /agent/plan_boost).
+    if not voter.uses_boost_flow():
+        if has_btc_action:
+            actions.append(
+                {
+                    "type": "set_allowed_manager",
+                    "params": {"manager_address": operator},
+                    "rationale": "Authorizing agent to manage the resulting veBTC position on user's behalf",
+                }
+            )
+        if has_mezo_action:
+            actions.append(
+                {
+                    "type": "set_allowed_manager_mezo",
+                    "params": {"manager_address": operator},
+                    "rationale": "Authorizing agent to manage the resulting veMEZO position on user's behalf",
+                }
+            )
 
     profile_name = intent.profile
     if has_mezo_action and profile_name in ("mezo_heavy", "balanced"):
@@ -208,15 +215,26 @@ def explain_plan(actions: list[dict], intent: Intent) -> str:
             f"position #{token_id}"
         )
 
-    tail = (
-        ", then register itself as the allowed manager of that position so it can "
-        "vote, claim, and rebalance on your behalf."
-    )
-    if any(a.get("type") == "vote_gauge" for a in actions):
+    if voter.uses_boost_flow():
         tail = (
-            ", register itself as the allowed manager of that position, and cast a "
-            "boost-gauge vote with it to earn posted incentives on your behalf."
+            ", then you approve the agent on the voting NFT so it can vote without "
+            "taking custody."
         )
+        if any(a.get("type") == "vote_gauge" for a in actions):
+            tail = (
+                ", then you approve the agent on the voting NFT, and it casts a "
+                "boost-gauge vote and pokeBoost so the boost applies."
+            )
+    else:
+        tail = (
+            ", then register itself as the allowed manager of that position so it can "
+            "vote, claim, and rebalance on your behalf."
+        )
+        if any(a.get("type") == "vote_gauge" for a in actions):
+            tail = (
+                ", register itself as the allowed manager of that position, and cast a "
+                "boost-gauge vote with it to earn posted incentives on your behalf."
+            )
     return prefix + step + tail
 
 

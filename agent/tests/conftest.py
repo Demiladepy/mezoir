@@ -18,10 +18,14 @@ os.environ["ANTHROPIC_API_KEY"] = ""
 os.environ["AGENT_OPERATOR_PRIVATE_KEY"] = ""
 os.environ["DEPLOYER_PRIVATE_KEY"] = ""
 os.environ["GOLDSKY_SUBGRAPH_URL"] = ""
+os.environ["MEZO_NETWORK"] = "testnet"
 os.environ["MEZO_TESTNET_RPC_URL"] = "http://127.0.0.1:0/offline-in-tests"
 os.environ["MEZO_TESTNET_CHAIN_ID"] = "31611"
 os.environ["VEBTC_PROXY_ADDRESS"] = "0x" + "11" * 20
 os.environ["VEMEZO_PROXY_ADDRESS"] = "0x" + "22" * 20
+os.environ["MEZO_VOTER_ADDRESS"] = ""
+os.environ["MEZO_VEBTC_VOTER_ADDRESS"] = ""
+os.environ["MEZO_BOOST_FACTORY_ADDRESS"] = ""
 os.environ["GAUGE_ADDRESS"] = "0x" + "55" * 20
 os.environ["AGENT_OPERATOR_ADDRESS"] = "0x" + "33" * 20
 
