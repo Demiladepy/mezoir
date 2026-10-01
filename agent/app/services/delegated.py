@@ -5,9 +5,13 @@ Planning only needs contract addresses. Broadcasting the vote also needs the
 operator key configured and a resolvable gauge target.
 """
 
+import time
+
 from typing import Any, Optional
 
-from app.services import accounts, network, vebtc, vemezo, voter
+from web3 import Web3
+
+from app.services import accounts, contracts, network, vebtc, vemezo, voter
 from app.services.w3_poa import make_http_web3
 
 
@@ -36,6 +40,38 @@ def _voter_reachable() -> tuple[bool, Optional[str]]:
         return False, str(e)
 
 
+# Contract code at an address does not change, and readiness is called on every
+# dashboard load, so probe once per address per network rather than per request --
+# without this the offline test suite doubled, from 58s to 119s.
+_code_cache: dict[tuple[str, str], tuple[tuple[bool, Optional[str]], float]] = {}
+_FAILURE_TTL_SECONDS = 30.0
+
+
+def _has_code(address: str) -> tuple[bool, Optional[str]]:
+    """Whether `address` holds contract code on the active chain."""
+    key = (network.get_network().name, address.lower())
+    cached = _code_cache.get(key)
+    if cached is not None:
+        result, cached_at = cached
+        # A definite answer never expires -- deployed code does not change. A failure
+        # is only held briefly, so a transient RPC outage is retried rather than
+        # remembered as fact, while a sustained one stops hammering a dead endpoint.
+        if result[1] is None or (time.monotonic() - cached_at) < _FAILURE_TTL_SECONDS:
+            return result
+    result = _probe_code(address)
+    _code_cache[key] = (result, time.monotonic())
+    return result
+
+
+def _probe_code(address: str) -> tuple[bool, Optional[str]]:
+    try:
+        w3 = vebtc._w3()
+        code = w3.eth.get_code(Web3.to_checksum_address(address))
+        return len(code) > 0, None
+    except Exception as e:
+        return False, str(e)[:120]
+
+
 def readiness(
     *, require_vote: bool = False, user_address: Optional[str] = None
 ) -> dict[str, Any]:
@@ -54,6 +90,32 @@ def readiness(
         msg = _missing_proxy(label, addr)
         if msg:
             issues.append(msg)
+
+    # A rejected cross-network override is a configuration error worth surfacing, not
+    # just a line in the server log nobody reads.
+    issues.extend(contracts.rejected_overrides())
+
+    # The proxies must actually be contracts on the chain we are pointed at. A call to
+    # a codeless address succeeds and does nothing, so without this a mainnet deploy
+    # still carrying testnet addresses would report every lock as a success and create
+    # nothing.
+    for label, addr in (
+        ("veBTC", vebtc.VEBTC_PROXY),
+        ("veMEZO", vemezo.VEMEZO_PROXY),
+    ):
+        if not addr:
+            continue
+        has_code, code_error = _has_code(addr)
+        if code_error:
+            # Inconclusive, not negative. An unreachable RPC is reported on its own
+            # below when it matters; it must not block planning, which needs no chain.
+            continue
+        if not has_code:
+            issues.append(
+                f"{label} {addr} has no contract code on {network.get_network().name} "
+                f"(chain {network.get_network().chain_id}) -- calls to it would "
+                "silently do nothing"
+            )
 
     operator = accounts.operator_address()
     if not operator:

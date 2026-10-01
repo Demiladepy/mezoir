@@ -75,3 +75,71 @@ def default_vebtc_voter(*, network_name: str | None = None) -> str:
 
 def default_boost_factory(*, network_name: str | None = None) -> str | None:
     return defaults(network_name).get("BOOST_FACTORY")
+
+
+# ---- Network-safe env overrides ----------------------------------------------
+#
+# An unscoped VEBTC_PROXY_ADDRESS written during the testnet months silently wins over
+# the network-aware default, so flipping MEZO_NETWORK=mainnet on a deployment that
+# already has those vars points mainnet traffic at Matsnet addresses. Those addresses
+# hold no code on mainnet, and a call to a codeless address *succeeds* and does
+# nothing -- so the agent would report a lock it never created.
+
+_OTHER_NETWORK_ADDRESSES = {
+    network.MAINNET: {
+        TESTNET_VEBTC.lower(),
+        TESTNET_VEMEZO.lower(),
+        TESTNET_VOTER.lower(),
+    },
+    network.TESTNET: {
+        MAINNET_VEBTC.lower(),
+        MAINNET_VEMEZO.lower(),
+        MAINNET_VOTER.lower(),
+        MAINNET_VEBTC_VOTER.lower(),
+        MAINNET_BOOST_FACTORY.lower(),
+    },
+}
+
+# Overrides that were rejected, for /agent/ready to surface rather than only print.
+_rejected_overrides: list[str] = []
+
+
+def rejected_overrides() -> list[str]:
+    return list(_rejected_overrides)
+
+
+def resolve(
+    env_var: str, canonical: str, *, network_name: str | None = None
+) -> str:
+    """
+    An env override for a contract address, refusing one that belongs to the *other*
+    network.
+
+    `<VAR>_MAINNET` / `<VAR>_TESTNET` are checked first so a single deployment can
+    carry both. The unscoped variable still works -- it is what every existing
+    deployment uses -- but is ignored when its value is a known address of the network
+    we are not on, which is precisely the stale-testnet-value case.
+    """
+    import os
+
+    active = network_name or network.get_network().name
+    scoped = os.getenv(f"{env_var}_{active.upper()}", "").strip()
+    if scoped:
+        return scoped
+
+    raw = os.getenv(env_var, "").strip()
+    if not raw:
+        return canonical
+
+    if raw.lower() in _OTHER_NETWORK_ADDRESSES.get(active, set()):
+        message = (
+            f"{env_var}={raw} is a known {'testnet' if active == network.MAINNET else 'mainnet'} "
+            f"address but MEZO_NETWORK={active}; ignoring it and using {canonical}. "
+            f"Set {env_var}_{active.upper()} to override deliberately."
+        )
+        print(f"WARNING: {message}")
+        if message not in _rejected_overrides:
+            _rejected_overrides.append(message)
+        return canonical
+
+    return raw

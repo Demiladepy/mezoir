@@ -21,8 +21,8 @@ load_dotenv()
 _NETWORK = network.get_network()
 RPC_URL = _NETWORK.rpc_url
 CHAIN_ID = _NETWORK.chain_id
-VEMEZO_PROXY = os.getenv("VEMEZO_PROXY_ADDRESS", "").strip() or contracts.default_vemezo_proxy(
-    network_name=_NETWORK.name
+VEMEZO_PROXY = contracts.resolve(
+    "VEMEZO_PROXY_ADDRESS", contracts.default_vemezo_proxy()
 )
 OPERATOR_PK = os.getenv("AGENT_OPERATOR_PRIVATE_KEY", "")
 # Mezo MEZO ERC20 precompile (public address, not a secret).
