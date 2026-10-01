@@ -206,6 +206,9 @@ def subgraph_ready() -> dict:
         status.get("configured")
         and status.get("reachable")
         and status.get("has_indexing_errors") is not True
+        # A reachable subgraph that cannot see votes is not ready for a product whose
+        # whole claim is that it votes.
+        and not status.get("version_issue")
     )
     return status
 
