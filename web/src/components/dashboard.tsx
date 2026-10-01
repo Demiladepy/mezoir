@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useRef } from "react";
 import { useAccount } from "wagmi";
 import { AGENT_URL } from "@/lib/agent-url";
 import { authHeaders } from "@/lib/auth";
@@ -343,6 +343,9 @@ function PositionsPanel({
   );
 }
 
+/** How long a cold start is treated as "waking" rather than "broken". */
+const COLD_START_GRACE_MS = 90_000;
+
 export function Dashboard({
   requireSession = false,
 }: {
@@ -352,6 +355,10 @@ export function Dashboard({
   const [error, setError] = useState<string | null>(null);
   const { address } = useAccount();
   const { user, checked } = useSession();
+  // The agent sleeps on Render's free tier and takes up to ~90s to answer the first
+  // request. Reporting that as "Couldn't reach agent" made a working deployment look
+  // broken to anyone opening the link cold, which is most first-time visitors.
+  const wakingSince = useRef<number | null>(null);
 
   const fetchDashboard = useCallback(async () => {
     if (requireSession && !user) return;
@@ -364,8 +371,15 @@ export function Dashboard({
       const json = (await res.json()) as DashboardData;
       setData(json);
       setError(null);
+      wakingSince.current = null;
     } catch {
-      setError("Couldn't reach agent");
+      if (wakingSince.current === null) wakingSince.current = Date.now();
+      const waitedMs = Date.now() - wakingSince.current;
+      setError(
+        waitedMs < COLD_START_GRACE_MS
+          ? `Waking the agent… this takes up to a minute on first load (${Math.round(waitedMs / 1000)}s)`
+          : "Couldn't reach agent",
+      );
     }
   }, [address, requireSession, user]);
 
