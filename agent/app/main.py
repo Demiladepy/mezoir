@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 
 from app.services import (
     accounts,
+    analytics,
     audit as audit_service,
     auth,
     delegated,
@@ -405,6 +406,7 @@ def auth_verify(body: VerifyRequest):
         token = auth.issue_token(body.address)
     except auth.AuthError as e:
         raise HTTPException(status_code=401, detail=str(e)) from e
+    analytics.record(analytics.SIGN_IN, body.address, returning=user.get("sign_in_count", 0) > 1)
     return {
         "token": token,
         "expires_in": auth.SESSION_TTL_SECONDS,
@@ -439,8 +441,21 @@ def _require_admin(x_admin_key: str | None = Header(default=None)) -> bool:
 
 @app.get("/admin/stats")
 def admin_stats(_: bool = Depends(_require_admin)):
-    """Headline usage numbers. Requires `X-Admin-Key: ADMIN_SECRET`. Hidden when unset."""
-    return users.stats()
+    """
+    Headline usage numbers. Requires `X-Admin-Key: ADMIN_SECRET`. Hidden when unset.
+
+    The funnel counts distinct wallets per stage, not events: counting events alone
+    lets one enthusiastic wallet look like traction.
+    """
+    stats = users.stats()
+    stats["usage"] = analytics.summary()
+    return stats
+
+
+@app.get("/admin/events")
+def admin_events(limit: int = 20, _: bool = Depends(_require_admin)):
+    """Recent usage events, newest first."""
+    return {"events": analytics.recent(limit)}
 
 
 @app.get("/agent/dashboard")
@@ -569,7 +584,16 @@ async def plan_endpoint(
     try:
         plan = transactions.build_plan(actions, block_timestamp)
     except ValueError as e:
+        analytics.record(analytics.PLAN_FAILED, body.user_address, error=str(e)[:200])
         raise HTTPException(status_code=500, detail=str(e)) from e
+
+    analytics.record(
+        analytics.PLAN_BUILT,
+        body.user_address,
+        profile=parsed.profile,
+        steps=len(plan),
+        amount_btc=body.amount_btc,
+    )
 
     return {
         "intent_parsed": parsed.model_dump(),
@@ -812,8 +836,16 @@ async def execute_delegated_endpoint(
             )
     except Exception as e:
         users.clear_delegated_vote_cooldown(user_address)
+        analytics.record(analytics.VOTE_FAILED, user_address, error=str(e)[:200])
         raise HTTPException(status_code=502, detail=f"vote failed: {e}") from e
 
+    analytics.record(
+        analytics.VOTE_CAST,
+        user_address,
+        token_id=token_id,
+        gauge=target,
+        tx_hash=details.get("tx_hash"),
+    )
     summary = await asyncio.to_thread(voter.gauge_summary, target)
     return {
         "token_id": token_id,
