@@ -52,9 +52,39 @@ def test_subgraph_ready_endpoint(client, monkeypatch):
             "reachable": True,
             "block_number": 100,
             "has_indexing_errors": False,
+            "version_issue": None,
             "error": None,
         },
     )
     body = client.get("/agent/ready/subgraph").json()
     assert body["ready"] is True
     assert body["block_number"] == 100
+
+
+def test_subgraph_ready_endpoint_rejects_vote_blind_version(client, monkeypatch):
+    monkeypatch.setattr(
+        goldsky,
+        "subgraph_health",
+        lambda: {
+            "configured": True,
+            "reachable": True,
+            "block_number": 100,
+            "has_indexing_errors": False,
+            "version": "0.0.2",
+            "version_issue": "no Voter data source",
+            "error": None,
+        },
+    )
+    body = client.get("/agent/ready/subgraph").json()
+    assert body["ready"] is False
+
+
+def test_is_subgraph_ready_matches_version_gate():
+    ok = {
+        "configured": True,
+        "reachable": True,
+        "has_indexing_errors": False,
+        "version_issue": None,
+    }
+    assert goldsky.is_subgraph_ready(ok) is True
+    assert goldsky.is_subgraph_ready({**ok, "version_issue": "old"}) is False

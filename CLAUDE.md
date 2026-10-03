@@ -178,12 +178,14 @@ holds no keys, and the second only votes with positions the caller already owns.
 
 ## Mainnet readiness
 
-Done: network config, the mainnet gate, user-owned execution end to end, address-scoped
-reads, 165 offline tests, CI.
+Done: network config, the mainnet gate, user-owned execution (code), address-scoped
+reads, BoostVoter alignment, ~309 offline tests, CI. **A real testnet gauge vote has
+landed** (veMEZO #798, vote+poke `status=1`, chain-verified). Production agent is back
+on Render (`/health` → ok) on **testnet**.
 
-Still blocking, and needing information this repo does not contain:
+Still blocking for mainnet:
 
-1. **Gauge voting is wired, but never broadcast on mainnet.** Testnet votes on
+1. **No mainnet vote broadcast yet.** Testnet votes on
    `0x21d7bDF5a5929AD179F8cA0c9014A0B62ae6Bfd1` with `vote` then `poke(veMezoTokenId)`.
    Mainnet votes on BoostVoter `0x2Ba614a598Cffa5a19d683cDCA97bac3a49313d1` (`ve()` →
    veMEZO). `boostableTokenIdToGauge(veBtcTokenId)` maps a position to its gauge (zero
@@ -191,17 +193,15 @@ Still blocking, and needing information this repo does not contain:
    `0x4150DcE1c6d013fa7EBaf4fFCd879D08daA0CCAd`). After `vote`: `pokeBoost(veBtcTokenId)`
    then `poke(veBtcTokenId)` on legacy VeBTCVoter `0x3A4a6919F70e5b0aA32401747C471eCfe2322C1b`
    if that position already has votes. Both pokes are permissionless.
-   `select_gauge` uses the mapping for self-boost and refuses to vote for a stranger
-   when the caller's gauge does not exist yet. No vote has actually been sent on
-   mainnet: every check so far is `eth_call`.
-2. **Mainnet chain id, RPC and explorer** — the three env vars above.
-3. **veBTC/veMEZO mainnet proxy addresses** for `VEBTC_PROXY_ADDRESS` /
-   `VEMEZO_PROXY_ADDRESS`; the current defaults are Matsnet.
-4. **A Goldsky subgraph pointed at mainnet**, or the dashboard silently falls back to
-   ~10 `eth_call`s per refresh against mainnet RPC.
-5. **The user-signed path has never been exercised against a real chain.** It is
-   verified by tests and by a live plan call, but no transaction from it has been
-   signed and mined.
+2. **Testnet Goldsky still on 0.0.2** — reachable but vote-blind. Deploy/repoint **0.0.3**
+   or the dashboard never shows votes. `/agent/ready` must fail while that is true.
+3. **Mainnet env flip** — `MEZO_MAINNET_*`, proxies, BoostVoter + factory + legacy voter
+   (see `docs/env.mainnet.agent.example`). Flip Render + Vercel together only after a
+   mined **My wallet** testnet E2E.
+4. **Mainnet Goldsky** — `mezoir/0.1.0-mainnet` (template ready); or dashboard falls
+   back to ~10 `eth_call`s per refresh.
+5. **User-owned My-wallet path** still needs a full signed run on a real chain (operator
+   vote ≠ user-signed plan path).
 
 ## Known gaps
 

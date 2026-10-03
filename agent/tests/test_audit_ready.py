@@ -30,6 +30,7 @@ def test_full_ready_endpoint(client, monkeypatch):
             "reachable": True,
             "block_number": 100,
             "has_indexing_errors": False,
+            "version_issue": None,
             "error": None,
         },
     )
@@ -38,6 +39,43 @@ def test_full_ready_endpoint(client, monkeypatch):
     assert body["ready"] is True
     assert body["health"]["status"] == "ok"
     assert body["subgraph"]["ready"] is True
+
+
+def test_full_ready_fails_when_subgraph_cannot_see_votes(client, monkeypatch):
+    """
+    0.0.2 is reachable and answers queries, but has no Voter data source.
+    /agent/ready must agree with /agent/ready/subgraph — not report AUDIT PASSED.
+    """
+    monkeypatch.setattr(
+        delegated,
+        "readiness",
+        lambda require_vote=False, user_address=None: {
+            "ready": True,
+            "issues": [],
+            "gauge_preview": None,
+        },
+    )
+    monkeypatch.setattr(
+        goldsky,
+        "subgraph_health",
+        lambda: {
+            "configured": True,
+            "reachable": True,
+            "block_number": 100,
+            "has_indexing_errors": False,
+            "version": "0.0.2",
+            "version_issue": (
+                "GOLDSKY_SUBGRAPH_URL points at subgraph 0.0.2, which has no "
+                "Voter data source."
+            ),
+            "error": None,
+        },
+    )
+
+    body = client.get("/agent/ready").json()
+    assert body["ready"] is False
+    assert body["subgraph"]["ready"] is False
+    assert any("0.0.2" in i or "Voter" in i for i in body["issues"])
 
 
 def test_full_ready_collects_issues(client, monkeypatch):
@@ -86,6 +124,7 @@ def test_full_readiness_service_gauge_warning(monkeypatch):
             "reachable": True,
             "block_number": 1,
             "has_indexing_errors": False,
+            "version_issue": None,
             "error": None,
         },
     )

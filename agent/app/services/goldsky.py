@@ -50,6 +50,21 @@ def _version_tuple(version: str) -> tuple[int, ...]:
         return (0,)
 
 
+def is_subgraph_ready(status: dict[str, Any]) -> bool:
+    """
+    Whether the subgraph can back the product's vote claim.
+
+    Reachable-but-vote-blind (pre-0.0.3) is not ready: queries succeed and return
+    empty, which looks exactly like "nobody has voted".
+    """
+    return bool(
+        status.get("configured")
+        and status.get("reachable")
+        and status.get("has_indexing_errors") is not True
+        and not status.get("version_issue")
+    )
+
+
 def subgraph_health() -> dict[str, Any]:
     """
     Lightweight Goldsky health probe. Used by /agent/ready/subgraph and audit.py.

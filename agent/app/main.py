@@ -203,14 +203,7 @@ def delegated_ready(vote: bool = False, user: str | None = None) -> dict:
 def subgraph_ready() -> dict:
     """Goldsky subgraph sync health for dashboard and activity feeds."""
     status = goldsky.subgraph_health()
-    status["ready"] = bool(
-        status.get("configured")
-        and status.get("reachable")
-        and status.get("has_indexing_errors") is not True
-        # A reachable subgraph that cannot see votes is not ready for a product whose
-        # whole claim is that it votes.
-        and not status.get("version_issue")
-    )
+    status["ready"] = goldsky.is_subgraph_ready(status)
     return status
 
 

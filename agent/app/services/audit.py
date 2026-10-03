@@ -7,14 +7,6 @@ from typing import Any, Optional
 from app.services import contracts, delegated, goldsky, network
 
 
-def _subgraph_ready(status: dict[str, Any]) -> bool:
-    return bool(
-        status.get("configured")
-        and status.get("reachable")
-        and status.get("has_indexing_errors") is not True
-    )
-
-
 def full_readiness(*, user_address: Optional[str] = None) -> dict[str, Any]:
     """
     Aggregate health checks for the v0.2 product path.
@@ -28,9 +20,13 @@ def full_readiness(*, user_address: Optional[str] = None) -> dict[str, Any]:
         issues.extend(str(i) for i in delegated_status.get("issues") or [])
 
     subgraph_status = goldsky.subgraph_health()
-    subgraph_status["ready"] = _subgraph_ready(subgraph_status)
+    subgraph_status["ready"] = goldsky.is_subgraph_ready(subgraph_status)
     if subgraph_status.get("configured") and not subgraph_status.get("ready"):
-        err = subgraph_status.get("error") or "subgraph unhealthy"
+        err = (
+            subgraph_status.get("version_issue")
+            or subgraph_status.get("error")
+            or "subgraph unhealthy"
+        )
         issues.append(f"subgraph: {err}")
     elif not subgraph_status.get("configured"):
         issues.append("GOLDSKY_SUBGRAPH_URL is not set (dashboard uses RPC fallback)")
