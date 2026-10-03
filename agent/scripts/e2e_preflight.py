@@ -104,10 +104,10 @@ def main() -> int:
         print(f"OK: {user_txs} user txs, delegated vote planned={has_vote}\n")
 
     print("=== Human remaining ===")
-    print("1. Open https://mezoir.vercel.app — Connect wallet — Sign in")
-    print("2. Agent → My wallet → MEZO-heavy")
+    print("1. Open https://mezoir.vercel.app - Connect wallet - Sign in")
+    print("2. Agent -> My wallet -> MEZO-heavy")
     print(f"3. Amounts: {args.amount_btc} BTC, {args.amount_mezo} MEZO")
-    print("4. Build plan → sign every tx in order")
+    print("4. Build plan -> sign every tx in order")
     print("5. Confirm vote + poke on https://explorer.test.mezo.org")
     print("6. If agent vote fails: Sign vote yourself (you pay gas)")
 
@@ -115,7 +115,7 @@ def main() -> int:
     if failed:
         print("E2E PREFLIGHT FAILED")
         return 1
-    print("E2E PREFLIGHT PASSED — ready for wallet signatures")
+    print("E2E PREFLIGHT PASSED - ready for wallet signatures")
     return 0
 
 

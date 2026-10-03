@@ -165,7 +165,7 @@ goldsky subgraph deploy mezoir/0.1.0-mainnet
 
 Set `GOLDSKY_SUBGRAPH_URL` on Render to the new public GraphQL endpoint.
 
-Goldsky network name for mainnet is **`mezo-mainnet`**. Omit the MockGauge data source on mainnet.
+Goldsky network name for mainnet is **`mezo`** (testnet is `mezo-testnet`). Omit the MockGauge data source on mainnet.
 
 Monitor:
 
