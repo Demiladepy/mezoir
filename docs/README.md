@@ -7,6 +7,7 @@ Operator and integrator docs live here. The product UI at [mezoir.vercel.app](ht
 | [User guide](./USER-GUIDE.md) | Wallet users | How the two execution paths work, what you sign, what the agent does |
 | [Runbook](./RUNBOOK.md) | Operators | Render/Vercel env, live testnet vote, mainnet flip, subgraph deploy |
 | [Mezo team test](./MEZO_TEAM_TEST.md) | Mezo + QA | Sep 15 testnet script, feedback template, mainnet flip gates |
+| [Status report (Oct 2026)](./MEZO_STATUS_OCT2026.md) | Mezo + stakeholders | Current blockers, first vote, launch remaining |
 | E2E preflight | Operators | `python agent/scripts/e2e_preflight.py --user 0x…` |
 | Flip readiness | Operators | `python agent/scripts/flip_readiness.py` (never flips env) |
 | [System design](../docs/system-design.excalidraw) | Engineers | Architecture diagram (open in Excalidraw) |

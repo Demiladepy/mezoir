@@ -180,28 +180,25 @@ holds no keys, and the second only votes with positions the caller already owns.
 
 Done: network config, the mainnet gate, user-owned execution (code), address-scoped
 reads, BoostVoter alignment, ~309 offline tests, CI. **A real testnet gauge vote has
-landed** (veMEZO #798, vote+poke `status=1`, chain-verified). Production agent is back
-on Render (`/health` → ok) on **testnet**.
+landed** (veMEZO #798, vote+poke `status=1`, chain-verified). Production agent is on
+Render on **testnet** with Goldsky **0.0.3** (votes indexable). Mainnet subgraph
+**mezoir/0.1.0-mainnet** is deployed on Goldsky (`network: mezo`) but not wired into
+production until the env flip.
 
-Still blocking for mainnet:
+Still blocking for mainnet go-live:
 
-1. **No mainnet vote broadcast yet.** Testnet votes on
-   `0x21d7bDF5a5929AD179F8cA0c9014A0B62ae6Bfd1` with `vote` then `poke(veMezoTokenId)`.
-   Mainnet votes on BoostVoter `0x2Ba614a598Cffa5a19d683cDCA97bac3a49313d1` (`ve()` →
-   veMEZO). `boostableTokenIdToGauge(veBtcTokenId)` maps a position to its gauge (zero
-   until the owner calls `createBoostGauge(factory, tokenId, [], [])` on factory
-   `0x4150DcE1c6d013fa7EBaf4fFCd879D08daA0CCAd`). After `vote`: `pokeBoost(veBtcTokenId)`
-   then `poke(veBtcTokenId)` on legacy VeBTCVoter `0x3A4a6919F70e5b0aA32401747C471eCfe2322C1b`
-   if that position already has votes. Both pokes are permissionless.
-2. **Testnet Goldsky still on 0.0.2** — reachable but vote-blind. Deploy/repoint **0.0.3**
-   or the dashboard never shows votes. `/agent/ready` must fail while that is true.
-3. **Mainnet env flip** — `MEZO_MAINNET_*`, proxies, BoostVoter + factory + legacy voter
-   (see `docs/env.mainnet.agent.example`). Flip Render + Vercel together only after a
-   mined **My wallet** testnet E2E.
-4. **Mainnet Goldsky** — `mezoir/0.1.0-mainnet` (template ready); or dashboard falls
-   back to ~10 `eth_call`s per refresh.
-5. **User-owned My-wallet path** still needs a full signed run on a real chain (operator
-   vote ≠ user-signed plan path).
+1. **No mainnet vote broadcast yet.** Testnet: Voter `0x21d7…` vote + `poke(veMezo)`.
+   Mainnet: BoostVoter `0x2Ba614a598…` (`ve()` → veMEZO); `boostableTokenIdToGauge`;
+   `createBoostGauge` when zero; after vote `pokeBoost` then legacy `poke` on
+   `0x3A4a6919…` if the veBTC position already has votes.
+2. **My-wallet mined E2E on testnet** — user-signed plan path (operator vote ≠ this).
+3. **Flip Render + Vercel together** — `docs/env.mainnet.*.example` (BoostVoter, factory,
+   legacy voter, mainnet subgraph URL). Never flip one side alone.
+4. **One mainnet smoke** — smallest BTC + MEZO; vote → pokeBoost → poke.
+5. **Durable AUTH_SECRET + Postgres** on Render (optional but needed before treating
+   accounts as production).
+
+Status write-up for Mezo: `docs/MEZO_STATUS_OCT2026.md`.
 
 ## Known gaps
 
