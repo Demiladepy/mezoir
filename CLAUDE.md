@@ -88,10 +88,18 @@ cross-chain onboarding and real gauge integration are not started.** The shape:
 
 - `POST /agent/plan` decides what to do and returns **unsigned** calldata for the
   user's wallet to sign. It touches no keys and sends nothing on-chain.
-- The user's wallet owns the veNFT. On testnet the agent is authorised via
-  `setAllowedManager`. On mainnet that setter is governor-only (managed-lock
-  creation); the user ERC721-`approve`s the agent on the voting NFT instead.
-  Approval also allows transfers — the UI says so.
+- The user's wallet owns the veNFT. **The agent is authorised by ERC721 `approve` on
+  both networks.** `setAllowedManager` is *team-only everywhere*, not just on mainnet:
+  on Matsnet `veBTC.team()` and `allowedManager()` are both the Mezo team address, and
+  the call reverts with `0xee3675d4` from any other wallet. A user-signed plan
+  containing it always reverted — proven only by a mined run, since no offline test
+  can know what the chain will say. `voter.uses_nft_approval()` is the gate for "how
+  does the user authorise us" (always true); `uses_boost_flow()` keeps its separate
+  job of pokeBoost and per-position gauges on mainnet. Approval also allows transfers
+  — the UI says so.
+- **The approve cannot be in the initial plan**: it needs the token id, which only the
+  lock receipt reveals. It comes from `POST /agent/plan_boost` afterwards, on both
+  networks.
 - `services/transactions.py` builds those payloads. It must never see a private key.
 - `services/locks.py` holds the duration maths for both assets, shared by the planner
   and the executor. **If those two ever compute differently, the UI promises a duration
@@ -106,10 +114,10 @@ cross-chain onboarding and real gauge integration are not started.** The shape:
   make the operator spend gas voting with a stranger's position. On mainnet it also
   checks ERC721 approval.
 
-The full user-owned run is: approve token → `createLock` (BTC then MEZO) → on testnet
-`setAllowedManager`; on mainnet `createBoostGauge` if the veBTC gauge is still zero,
-then ERC721 `approve(agent, veMezoTokenId)` → agent `vote` → `pokeBoost(veBtcTokenId)`
-→ `poke(veBtcTokenId)` on the legacy veBTC voter if that position already has votes.
+The full user-owned run is: approve token → `createLock` (BTC then MEZO) → on mainnet
+`createBoostGauge` if the veBTC gauge is still zero → ERC721 `approve(agent,
+veMezoTokenId)` on both networks → agent `vote` → `pokeBoost(veBtcTokenId)` →
+`poke(veBtcTokenId)` on the legacy veBTC voter if that position already has votes.
 `web/src/components/agent-plan.tsx` drives it, signing one transaction at a time and
 stopping the queue on the first failure, since every later step depends on an earlier
 one.
@@ -187,11 +195,16 @@ production until the env flip.
 
 Still blocking for mainnet go-live:
 
+0. **The operator wallet holds 0 BTC on mainnet** (checked 21 Oct, chain 31612). No
+   mainnet transaction is possible until it is funded — this gates items 1 and 4.
 1. **No mainnet vote broadcast yet.** Testnet: Voter `0x21d7…` vote + `poke(veMezo)`.
    Mainnet: BoostVoter `0x2Ba614a598…` (`ve()` → veMEZO); `boostableTokenIdToGauge`;
    `createBoostGauge` when zero; after vote `pokeBoost` then legacy `poke` on
    `0x3A4a6919…` if the veBTC position already has votes.
-2. **My-wallet mined E2E on testnet** — user-signed plan path (operator vote ≠ this).
+2. ~~My-wallet mined E2E on testnet~~ — **lock half done**: a real wallet signed
+   approve + `createLock` and owns veBTC #1703. That run is what exposed the
+   `setAllowedManager` revert, now fixed. Remaining: re-run the full flow through the
+   corrected approve step and the agent vote.
 3. **Flip Render + Vercel together** — `docs/env.mainnet.*.example` (BoostVoter, factory,
    legacy voter, mainnet subgraph URL). Never flip one side alone.
 4. **One mainnet smoke** — smallest BTC + MEZO; vote → pokeBoost → poke.
