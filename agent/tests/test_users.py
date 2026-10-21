@@ -76,10 +76,28 @@ def test_touching_an_unknown_account_is_harmless():
     assert users.count_users() == 0
 
 
-def test_listing_is_most_recently_active_first():
+def test_listing_is_most_recently_active_first(monkeypatch):
+    """Timestamps are pinned: same-tick sign-ins would otherwise tie and order arbitrarily."""
+    from datetime import datetime, timedelta, timezone
+
+    base = datetime(2026, 10, 21, 12, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr(users, "_now", lambda: base)
     users.upsert_on_sign_in(A)
+    monkeypatch.setattr(users, "_now", lambda: base + timedelta(minutes=5))
     users.upsert_on_sign_in(B)
     assert [u["address"] for u in users.list_users()][0] == B.lower()
+
+
+def test_listing_order_is_stable_when_timestamps_tie(monkeypatch):
+    """A tie must not reorder between calls, or paging drops or repeats rows."""
+    from datetime import datetime, timezone
+
+    monkeypatch.setattr(users, "_now", lambda: datetime(2026, 10, 21, tzinfo=timezone.utc))
+    users.upsert_on_sign_in(A)
+    users.upsert_on_sign_in(B)
+    assert [u["address"] for u in users.list_users()] == [
+        u["address"] for u in users.list_users()
+    ]
 
 
 def test_listing_is_bounded_even_when_asked_for_more():

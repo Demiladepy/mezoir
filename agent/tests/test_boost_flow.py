@@ -150,7 +150,12 @@ def test_plan_skips_set_allowed_manager_on_mainnet(monkeypatch):
     assert any(t in types for t in ("lock_mezo", "lock_btc"))
 
 
-def test_plan_boost_empty_on_testnet(monkeypatch):
+def test_plan_boost_authorises_on_testnet_too(monkeypatch):
+    """
+    This used to return nothing on testnet, on the belief that setAllowedManager in the
+    initial plan handled authorisation. It does not -- that setter is team-only on both
+    networks -- so testnet users were left with no working authorisation at all.
+    """
     monkeypatch.setattr(voter, "uses_boost_flow", lambda: False)
     client = TestClient(app)
     r = client.post(
@@ -162,7 +167,11 @@ def test_plan_boost_empty_on_testnet(monkeypatch):
         },
     )
     assert r.status_code == 200
-    assert r.json()["transactions"] == []
+    body = r.json()
+    assert len(body["transactions"]) == 1, "testnet authorises with one ERC721 approve"
+    assert "approve" in body["transactions"][0]["label"].lower()
+    # No per-position gauge exists on testnet, so nothing should ask to mint one.
+    assert body["needs_create_boost_gauge"] is False
 
 
 def test_plan_boost_create_then_approve(monkeypatch):

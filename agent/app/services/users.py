@@ -212,7 +212,10 @@ def list_users(limit: int = 50, offset: int = 0) -> list[dict[str, Any]]:
     with Session(engine()) as session:
         rows = session.scalars(
             select(User)
-            .order_by(User.last_seen_at.desc())
+            # Address breaks ties: two sign-ins inside one clock tick are common on
+            # Windows (~15ms resolution) and an arbitrary order makes paging drop or
+            # repeat rows between requests.
+            .order_by(User.last_seen_at.desc(), User.address.asc())
             .limit(max(1, min(limit, 200)))
             .offset(max(0, offset))
         ).all()

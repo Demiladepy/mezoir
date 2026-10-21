@@ -90,19 +90,29 @@ class TestSignability:
                     "to", "data", "value", "chainId", "label", "description"
                 }
 
-    def test_plan_delegates_to_the_operator_not_the_user(self, client, no_chain_writes):
-        """The agent must be the manager; delegating to the user is a no-op."""
-        steps = [s for s in post(client).json()["plan"] if "allowed_manager" in s["action"]]
-        assert steps
-        for step in steps:
-            (tx,) = step["transactions"]
-            assert OPERATOR[2:].lower() in tx["data"].lower()
-            assert USER[2:].lower() not in tx["data"].lower()
-
-    def test_lock_precedes_delegation(self, client, no_chain_writes):
-        """Delegating before a position exists wastes a signature prompt."""
+    def test_the_plan_never_asks_for_a_reverting_delegation(
+        self, client, no_chain_writes
+    ):
+        """
+        setAllowedManager is team-only on both networks, so a user signing it always
+        burns a fee for nothing. A mined end-to-end run is what finally showed this;
+        before that the step looked fine in every offline test.
+        """
         actions = [s["action"] for s in post(client).json()["plan"]]
-        assert actions.index("lock_btc") < actions.index("set_allowed_manager")
+        assert "set_allowed_manager" not in actions
+        assert "set_allowed_manager_mezo" not in actions
+
+    def test_authorisation_waits_for_the_lock(self, client, no_chain_writes):
+        """
+        The agent is authorised by approving the minted NFT, and its token id only
+        exists once the lock mines -- so the plan ends at the lock and the approve
+        comes from POST /agent/plan_boost afterwards.
+        """
+        actions = [s["action"] for s in post(client).json()["plan"]]
+        assert "lock_btc" in actions
+        assert not any("approve_nft" in a for a in actions), (
+            "an approve cannot be built before the lock reveals the token id"
+        )
 
 
 class TestValidation:

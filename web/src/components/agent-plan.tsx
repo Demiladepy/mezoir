@@ -285,12 +285,11 @@ export function AgentPlan({
     setLastMezoTokenId(mezoTokenId);
     setLastBtcTokenId(btcTokenId);
 
-    if (
-      MEZO_NETWORK.isMainnet &&
-      address &&
-      mezoTokenId != null &&
-      btcTokenId != null
-    ) {
+    // Both networks need this: the agent is authorised by an ERC721 approve of the
+    // veMEZO position, which can only be built once the lock receipt reveals its token
+    // id. Gating it to mainnet left testnet users signing a setAllowedManager that
+    // always reverted.
+    if (address && mezoTokenId != null && btcTokenId != null) {
       try {
         const boost = await fetchPlanBoost({
           userAddress: address,

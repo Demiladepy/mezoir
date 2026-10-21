@@ -62,8 +62,25 @@ OPERATOR_PK = os.getenv("AGENT_OPERATOR_PRIVATE_KEY", "")
 
 
 def uses_boost_flow() -> bool:
-    """Mainnet BoostVoter: pokeBoost + veBTC poke, NFT approve instead of allowedManager."""
+    """Mainnet BoostVoter: pokeBoost + veBTC poke, and per-position boost gauges."""
     return network.get_network().is_mainnet
+
+
+def uses_nft_approval() -> bool:
+    """
+    How a user authorises the agent to vote with their position: always ERC721 approve.
+
+    This used to be mainnet-only, on the belief that `setAllowedManager` worked on
+    testnet. It does not. That setter is team-only on *both* networks -- verified on
+    Matsnet, where `veBTC.team()` and `allowedManager()` are both the Mezo team address
+    and the call reverts with 0xee3675d4 from anyone else. A user-signed plan
+    containing setAllowedManager therefore always reverts, which is what a real
+    end-to-end run finally showed.
+
+    ERC721 approve is sufficient: with it, `isApprovedOrOwner` is true for the agent
+    and the Voter accepts the vote. Confirmed against the testnet Voter.
+    """
+    return True
 
 
 ABI_PATH = Path(__file__).parent.parent / "abis" / "voter.json"

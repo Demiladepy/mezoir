@@ -648,41 +648,43 @@ async def plan_boost_endpoint(
     body: PlanBoostRequest, signed_in: str | None = Depends(optional_user)
 ):
     """
-    Unsigned createBoostGauge + ERC721 approve, after lock receipts reveal token ids.
+    Unsigned authorisation for the agent, after lock receipts reveal token ids.
 
-    Mainnet only. Testnet still uses setAllowedManager in the initial plan.
-    Touches no keys and sends nothing on-chain.
+    Both networks end with an ERC721 approve of the veMEZO position, because
+    setAllowedManager is team-only everywhere. Mainnet additionally mints the veBTC
+    position's boost gauge when it does not exist yet. Touches no keys and sends
+    nothing on-chain.
     """
     user_address = resolve_caller(signed_in, body.user_address)
     if not user_address:
         raise HTTPException(status_code=400, detail="user_address is required")
-    if not voter.uses_boost_flow():
-        return {
-            "ve_btc_token_id": body.ve_btc_token_id,
-            "ve_mezo_token_id": body.ve_mezo_token_id,
-            "gauge": None,
-            "needs_create_boost_gauge": False,
-            "signer": "user",
-            "transactions": [],
-        }
 
-    mapped = await asyncio.to_thread(
-        voter.boost_gauge_for_vebtc, body.ve_btc_token_id
-    )
     manager = accounts.operator_address()
     if not manager:
         raise HTTPException(status_code=500, detail="AGENT_OPERATOR_ADDRESS is not set")
-    try:
-        txs = transactions.build_post_lock_boost(
-            body.ve_btc_token_id, body.ve_mezo_token_id, manager
+
+    mapped = None
+    if voter.uses_boost_flow():
+        mapped = await asyncio.to_thread(
+            voter.boost_gauge_for_vebtc, body.ve_btc_token_id
         )
+    try:
+        if voter.uses_boost_flow():
+            txs = transactions.build_post_lock_boost(
+                body.ve_btc_token_id, body.ve_mezo_token_id, manager
+            )
+        else:
+            # Testnet has no per-position boost gauge; authorisation is the approve.
+            txs = transactions.build_approve_nft(
+                manager, body.ve_mezo_token_id, is_mezo=True
+            )
     except ValueError as e:
         raise HTTPException(status_code=500, detail=str(e)) from e
     return {
         "ve_btc_token_id": body.ve_btc_token_id,
         "ve_mezo_token_id": body.ve_mezo_token_id,
         "gauge": mapped,
-        "needs_create_boost_gauge": mapped is None,
+        "needs_create_boost_gauge": voter.uses_boost_flow() and mapped is None,
         "signer": "user",
         "transactions": txs,
     }

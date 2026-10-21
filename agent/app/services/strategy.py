@@ -70,7 +70,7 @@ def select_actions(intent: Intent, amount_btc: float) -> list[dict]:
             "rationale": lock_rationale,
         },
     ]
-    if not voter.uses_boost_flow():
+    if not voter.uses_nft_approval():
         actions.append(
             {
                 "type": "set_allowed_manager",
@@ -130,9 +130,10 @@ def select_actions_with_decisions(
     has_btc_action = chosen_action["type"] in {"lock_btc", "extend_unlock"}
     has_mezo_action = chosen_action["type"] in {"lock_mezo", "extend_unlock_mezo"}
 
-    # Testnet: setAllowedManager. Mainnet: that setter is governor-only; the user
-    # approves the veMEZO NFT after the lock receipt (POST /agent/plan_boost).
-    if not voter.uses_boost_flow():
+    # The user authorises the agent by approving the NFT after the lock receipt
+    # reveals its token id (POST /agent/plan_boost). setAllowedManager is team-only on
+    # every network, so emitting it here only ever produced a reverting transaction.
+    if not voter.uses_nft_approval():
         if has_btc_action:
             actions.append(
                 {
