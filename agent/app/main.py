@@ -541,7 +541,9 @@ async def plan_endpoint(
     user's own wallet to sign. Touches no keys and sends nothing on-chain.
 
     The resulting veNFTs are owned by the user; the agent is authorised as
-    allowedManager so it can vote and rebalance without custody.
+    a restricted executor contract so it can vote and rebalance without custody.
+    Approving the agent's own key would NOT be custody-free: the escrow's single
+    approved-or-owner check also permits transferFrom and withdraw.
     """
     if body.user_address is not None and accounts.normalize(body.user_address) is None:
         raise HTTPException(
@@ -659,25 +661,40 @@ async def plan_boost_endpoint(
     if not user_address:
         raise HTTPException(status_code=400, detail="user_address is required")
 
-    manager = accounts.operator_address()
-    if not manager:
-        raise HTTPException(status_code=500, detail="AGENT_OPERATOR_ADDRESS is not set")
+    # Approve the restricted executor, never the agent's own key: the escrow's single
+    # "approved or owner" check means an approved EOA can also transfer the lock away.
+    executor = voter.executor_address()
 
-    mapped = None
-    if voter.uses_boost_flow():
-        mapped = await asyncio.to_thread(
-            voter.boost_gauge_for_vebtc, body.ve_btc_token_id
-        )
+    mapped = await asyncio.to_thread(
+        voter.boost_gauge_for_vebtc, body.ve_btc_token_id
+    )
+
+    if executor is None:
+        # No executor deployed yet. Hand back no approval at all rather than a
+        # custodial one; the user signs their own vote via POST /agent/plan_vote,
+        # which needs no authorisation because they are the owner.
+        return {
+            "ve_btc_token_id": body.ve_btc_token_id,
+            "ve_mezo_token_id": body.ve_mezo_token_id,
+            "gauge": mapped,
+            "needs_create_boost_gauge": voter.uses_boost_flow() and mapped is None,
+            "signer": "user",
+            "transactions": [],
+            "authorisation": "none",
+            "reason": (
+                "No restricted executor is deployed (AGENT_EXECUTOR_ADDRESS unset). "
+                "Approving the agent's key would also allow it to transfer and "
+                "withdraw this position, so no approval is offered. Vote with your "
+                "own wallet via /agent/plan_vote instead."
+            ),
+        }
+
     try:
-        if voter.uses_boost_flow():
-            txs = transactions.build_post_lock_boost(
-                body.ve_btc_token_id, body.ve_mezo_token_id, manager
-            )
-        else:
-            # Testnet has no per-position boost gauge; authorisation is the approve.
-            txs = transactions.build_approve_nft(
-                manager, body.ve_mezo_token_id, is_mezo=True
-            )
+        txs = transactions.build_approve_nft(
+            executor, body.ve_mezo_token_id, is_mezo=True
+        )
+        if voter.uses_boost_flow() and mapped is None:
+            txs = transactions.build_create_boost_gauge(body.ve_btc_token_id) + txs
     except ValueError as e:
         raise HTTPException(status_code=500, detail=str(e)) from e
     return {
@@ -687,6 +704,8 @@ async def plan_boost_endpoint(
         "needs_create_boost_gauge": voter.uses_boost_flow() and mapped is None,
         "signer": "user",
         "transactions": txs,
+        "authorisation": "executor",
+        "reason": f"Approving restricted executor {executor}, which cannot transfer or withdraw.",
     }
 
 

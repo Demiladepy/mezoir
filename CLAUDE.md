@@ -88,15 +88,20 @@ cross-chain onboarding and real gauge integration are not started.** The shape:
 
 - `POST /agent/plan` decides what to do and returns **unsigned** calldata for the
   user's wallet to sign. It touches no keys and sends nothing on-chain.
-- The user's wallet owns the veNFT. **The agent is authorised by ERC721 `approve` on
-  both networks.** `setAllowedManager` is *team-only everywhere*, not just on mainnet:
-  on Matsnet `veBTC.team()` and `allowedManager()` are both the Mezo team address, and
-  the call reverts with `0xee3675d4` from any other wallet. A user-signed plan
-  containing it always reverted — proven only by a mined run, since no offline test
-  can know what the chain will say. `voter.uses_nft_approval()` is the gate for "how
-  does the user authorise us" (always true); `uses_boost_flow()` keeps its separate
-  job of pokeBoost and per-position gauges on mainnet. Approval also allows transfers
-  — the UI says so.
+- The user's wallet owns the veNFT. **Authorisation is ERC721 `approve` of a
+  RESTRICTED EXECUTOR CONTRACT — never of the agent's key.** The escrow uses one
+  `isApprovedOrOwner` check for *everything*, so an approved address can also
+  `transferFrom` the lock away and `withdraw` it once expired. Verified by simulation
+  on Matsnet: an address approved on veMEZO #798 could `transferFrom` it to an
+  arbitrary address and call `lockPermanent`. `transactions.build_approve_nft` now
+  refuses any target without contract code, and `/agent/plan_boost` returns **no
+  approval at all** when `AGENT_EXECUTOR_ADDRESS` is unset — the user votes for
+  themselves via `/agent/plan_vote`, which needs no authorisation.
+- `setAllowedManager` was never a delegation path. `0xee3675d4` is `NotGovernor()`,
+  and the setter only controls who may call `createManagedLockFor` (pooled managed
+  veNFTs). It succeeds only for `IBaseVoter(ve.voter()).governor()`. On Matsnet
+  `team`, `allowedManager` and `governor` are all the same address, which is what made
+  it look like a team check; on mainnet `allowedManager` is unset (`0x0`).
 - **The approve cannot be in the initial plan**: it needs the token id, which only the
   lock receipt reveals. It comes from `POST /agent/plan_boost` afterwards, on both
   networks.

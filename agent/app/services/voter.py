@@ -66,6 +66,38 @@ def uses_boost_flow() -> bool:
     return network.get_network().is_mainnet
 
 
+# A restricted executor contract the user may safely approve on their veNFT. It must
+# expose only vote/reset/poke/pokeBoost/claim and no transfer or withdraw path, so a
+# leaked agent key can at worst re-vote.
+#
+# Approving the agent's own EOA instead is NOT safe, and that is not a theoretical
+# objection: simulated against Matsnet veMEZO #798, an approved address can call
+# transferFrom and move the lock to an arbitrary address, and lockPermanent. Approval
+# is exactly the "approved or owner" boundary the escrow uses for everything, not just
+# voting. Mezoir therefore refuses to build an approve to an EOA.
+EXECUTOR_ADDRESS = os.getenv("AGENT_EXECUTOR_ADDRESS", "").strip()
+
+
+def executor_address() -> Optional[str]:
+    """The restricted executor to approve, or None when none is deployed."""
+    if not EXECUTOR_ADDRESS:
+        return None
+    try:
+        return Web3.to_checksum_address(EXECUTOR_ADDRESS)
+    except Exception:
+        print(f"AGENT_EXECUTOR_ADDRESS is not a valid address: {EXECUTOR_ADDRESS!r}")
+        return None
+
+
+def is_contract(address: str) -> bool:
+    """Whether `address` holds code. An EOA approval would hand over custody."""
+    try:
+        return len(_w3().eth.get_code(Web3.to_checksum_address(address))) > 0
+    except Exception as e:
+        print(f"is_contract({address}) failed: {e}")
+        return False
+
+
 def uses_nft_approval() -> bool:
     """
     How a user authorises the agent to vote with their position: always ERC721 approve.

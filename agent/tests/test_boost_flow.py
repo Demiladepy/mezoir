@@ -1,3 +1,4 @@
+import pytest
 """
 Mainnet BoostVoter path: gauge mapping, pokeBoost, NFT approve, no setAllowedManager.
 
@@ -24,6 +25,10 @@ def test_mainnet_voter_is_boost_voter_not_legacy():
     assert voter.default_voter_address(network_name="mainnet") == contracts.MAINNET_VOTER
 
 
+# Stands in for the restricted executor contract.
+EXECUTOR = "0x" + "ee" * 20
+
+
 def test_create_boost_gauge_selector_and_factory(monkeypatch):
     monkeypatch.setattr(voter, "BOOST_FACTORY_ADDRESS", contracts.MAINNET_BOOST_FACTORY)
     monkeypatch.setattr(voter, "VOTER_ADDRESS", contracts.MAINNET_VOTER)
@@ -36,12 +41,24 @@ def test_create_boost_gauge_selector_and_factory(monkeypatch):
     assert contracts.MAINNET_BOOST_FACTORY[2:].lower() in tx["data"].lower()
 
 
-def test_approve_nft_is_erc721_approve_not_set_allowed_manager():
-    (tx,) = transactions.build_approve_nft(OPERATOR, 42, is_mezo=True)
+def test_approve_nft_is_erc721_approve_not_set_allowed_manager(monkeypatch):
+    monkeypatch.setattr(voter, "is_contract", lambda a: True)
+    (tx,) = transactions.build_approve_nft(EXECUTOR, 42, is_mezo=True)
     assert_wallet_ready(tx)
     assert tx["data"].startswith(selector("approve(address,uint256)"))
     assert not tx["data"].startswith(selector("setAllowedManager(address)"))
     assert "transfer" in tx["description"].lower()
+
+
+def test_approve_refuses_an_eoa(monkeypatch):
+    """
+    The escrow uses one approved-or-owner check for everything, so approving a plain
+    key also permits transferFrom and withdraw. Simulated on Matsnet: an approved
+    address could move veMEZO #798 to an arbitrary address. Refuse to build it.
+    """
+    monkeypatch.setattr(voter, "is_contract", lambda a: False)
+    with pytest.raises(transactions.UnsafeApprovalTarget, match="no contract code"):
+        transactions.build_approve_nft(OPERATOR, 42, is_mezo=True)
 
 
 def test_vote_and_poke_unsigned_uses_pokeboost_on_boost_flow(monkeypatch):
@@ -150,13 +167,14 @@ def test_plan_skips_set_allowed_manager_on_mainnet(monkeypatch):
     assert any(t in types for t in ("lock_mezo", "lock_btc"))
 
 
-def test_plan_boost_authorises_on_testnet_too(monkeypatch):
+def test_plan_boost_offers_no_approval_without_an_executor(monkeypatch):
     """
-    This used to return nothing on testnet, on the belief that setAllowedManager in the
-    initial plan handled authorisation. It does not -- that setter is team-only on both
-    networks -- so testnet users were left with no working authorisation at all.
+    With no restricted executor deployed, the only approval available would be to the
+    agent's own key -- which is custody. Hand back nothing and say why; the user can
+    still vote themselves through /agent/plan_vote.
     """
     monkeypatch.setattr(voter, "uses_boost_flow", lambda: False)
+    monkeypatch.setattr(voter, "executor_address", lambda: None)
     client = TestClient(app)
     r = client.post(
         "/agent/plan_boost",
@@ -168,14 +186,16 @@ def test_plan_boost_authorises_on_testnet_too(monkeypatch):
     )
     assert r.status_code == 200
     body = r.json()
-    assert len(body["transactions"]) == 1, "testnet authorises with one ERC721 approve"
-    assert "approve" in body["transactions"][0]["label"].lower()
-    # No per-position gauge exists on testnet, so nothing should ask to mint one.
+    assert body["transactions"] == []
+    assert body["authorisation"] == "none"
+    assert "transfer" in body["reason"].lower()
     assert body["needs_create_boost_gauge"] is False
 
 
 def test_plan_boost_create_then_approve(monkeypatch):
     monkeypatch.setattr(voter, "uses_boost_flow", lambda: True)
+    monkeypatch.setattr(voter, "executor_address", lambda: EXECUTOR)
+    monkeypatch.setattr(voter, "is_contract", lambda a: True)
     monkeypatch.setattr(voter, "boost_gauge_for_vebtc", lambda tid: None)
     monkeypatch.setattr(voter, "BOOST_FACTORY_ADDRESS", contracts.MAINNET_BOOST_FACTORY)
     monkeypatch.setattr(voter, "VOTER_ADDRESS", contracts.MAINNET_VOTER)
@@ -194,6 +214,7 @@ def test_plan_boost_create_then_approve(monkeypatch):
     labels = [t["label"] for t in body["transactions"]]
     assert labels[0].startswith("Create boost gauge")
     assert labels[1].startswith("Approve agent")
+    assert body["authorisation"] == "executor"
     for tx in body["transactions"]:
         assert_wallet_ready(tx)
 
@@ -224,6 +245,7 @@ def test_execute_delegated_requires_nft_approval_on_mainnet(monkeypatch):
 def test_post_lock_boost_skips_create_when_gauge_exists(monkeypatch):
     monkeypatch.setattr(voter, "boost_gauge_for_vebtc", lambda tid: GAUGE)
     monkeypatch.setattr(voter, "BOOST_FACTORY_ADDRESS", contracts.MAINNET_BOOST_FACTORY)
-    txs = transactions.build_post_lock_boost(MINE, 7, OPERATOR)
+    monkeypatch.setattr(voter, "is_contract", lambda a: True)
+    txs = transactions.build_post_lock_boost(MINE, 7, EXECUTOR)
     assert len(txs) == 1
     assert txs[0]["data"].startswith(selector("approve(address,uint256)"))

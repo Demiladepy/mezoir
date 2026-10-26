@@ -150,10 +150,29 @@ def build_set_allowed_manager(manager_address: str, is_mezo: bool) -> list[Unsig
     ]
 
 
+class UnsafeApprovalTarget(ValueError):
+    """Refusing to build an approve that would hand the position over."""
+
+
 def build_approve_nft(
     spender: str, token_id: int, *, is_mezo: bool = True
 ) -> list[UnsignedTx]:
-    """ERC721 approve — mainnet agent voting. Also permits transfer of that NFT."""
+    """
+    ERC721 approve, for a *restricted executor contract* only.
+
+    The escrow uses one "approved or owner" check for everything, so an approved
+    address can also transferFrom the lock away and withdraw it once expired --
+    confirmed by simulation on Matsnet, where an approved address could move veMEZO
+    #798 to an arbitrary address. Approving an EOA is therefore custody, whatever the
+    UI says, and this refuses to build one.
+    """
+    target = Web3.to_checksum_address(spender)
+    if not voter.is_contract(target):
+        raise UnsafeApprovalTarget(
+            f"refusing to approve {target}: it has no contract code, so the approval "
+            "would also allow transferring and withdrawing the position. Approve a "
+            "restricted executor contract (AGENT_EXECUTOR_ADDRESS) instead."
+        )
     proxy = vemezo.VEMEZO_PROXY if is_mezo else vebtc.VEBTC_PROXY
     abi = vemezo.VEMEZO_ABI if is_mezo else vebtc.VEBTC_ABI
     symbol = "veMEZO" if is_mezo else "veBTC"
