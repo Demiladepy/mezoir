@@ -1,0 +1,95 @@
+# MezoirExecutor — threat model
+
+`contracts/src/MezoirExecutor.sol`. Immutable, no owner, no proxy.
+
+## What problem it solves
+
+Mezoir's agent needs to vote with a user's veMEZO position every epoch. The obvious
+way to allow that is for the user to `approve` the agent's key on the veNFT.
+
+That is custody. The Mezo escrows run one `isApprovedOrOwner` check for **every**
+privileged action, not only voting, so an approved key can also:
+
+- `transferFrom` the position to any address;
+- `withdraw` an expired, non-permanent lock, paying the BTC to the caller rather than
+  the owner;
+- `merge`, `split`, `lockPermanent`, extend, and delegate.
+
+Verified by simulation on Matsnet against veMEZO #798, from an address its owner had
+approved:
+
+```
+transferFrom(owner, attacker, 798)   WOULD SUCCEED
+lockPermanent(798)                   WOULD SUCCEED
+from an unrelated address            reverts NotApprovedOrOwner (0xe433766c)
+```
+
+Mezoir shipped that approval on 21 October 2026 and described it as non-custodial.
+That description was wrong. This contract is the fix: the user approves **it**, never
+a key.
+
+## What the contract can do
+
+Five calls, each forwarding to a voter address fixed at construction, each callable
+only by the agent:
+
+| Function | Forwards to | Effect |
+|---|---|---|
+| `vote(tokenId, gauges, weights)` | BoostVoter | Casts the position's weight |
+| `reset(tokenId)` | BoostVoter | Clears the current vote |
+| `pokeBoost(veBtcTokenId)` | BoostVoter | Refreshes a veBTC position's boost |
+| `poke(veBtcTokenId)` | legacy VeBTCVoter | Carries the boost into pool votes |
+| `claimBribes(bribes, tokens, tokenId)` | BoostVoter | Claims incentives |
+
+## What it cannot do
+
+There is no `transferFrom`, no `withdraw`, no `merge`, no arbitrary `call` or
+`delegatecall`, no fallback, no `receive`, no owner, no setter and no upgrade path.
+`test_NoCustodyEntryPointsExist` and `test_NoSetterCanRepointTheAgent` fail if anyone
+adds one.
+
+## Residual risk
+
+**A leaked agent key can move voting weight.** It can call `vote` or `reset` on any
+position approved to this executor, redirecting that user's voting power — and so
+their share of incentives — to a gauge they did not choose. It cannot take the
+position or the BTC, and `claimBribes` pays the NFT's owner regardless of who calls
+it, so rewards cannot be redirected to the attacker.
+
+**Blast radius is every position approved to this executor**, not one. A user revokes
+with `approve(address(0), tokenId)` on the escrow; `setApprovalForAll` would cover
+every lock they hold, now and in future, so Mezoir only ever requests per-token
+approval.
+
+**Key rotation means redeployment.** There is deliberately no mutable `agent`: a
+setter would hand whoever controls it the ability to repoint the executor at an
+arbitrary address, which is the trust this contract exists to remove. Rotating means
+deploying a new executor and asking users to approve it.
+
+**Wrong constructor arguments are permanent.** A mistyped voter address produces an
+executor that forwards into nothing. Check the deploy log against the addresses in
+`script/DeployMezoirExecutor.s.sol` before pointing `AGENT_EXECUTOR_ADDRESS` at it.
+
+**It is unaudited.** Reviewed by its author and covered by 11 Foundry tests including
+a 256-run fuzz over callers. That is not an audit.
+
+## Out of scope
+
+The executor does not protect against a compromised **Mezo** voter contract, a
+malicious gauge, or the user approving some other address directly. It also does not
+constrain *which* gauges the agent may vote for — a leaked key can vote for any live
+gauge. Restricting the gauge set would reduce the residual risk further at the cost of
+needing a redeploy whenever the set changes; it was judged not worth the rigidity
+while gauges are still being created.
+
+## Verifying a deployment
+
+```bash
+cast code $EXECUTOR --rpc-url $RPC            # matches the built artifact
+cast call $EXECUTOR "agent()(address)"        # the agent key, and nothing else
+cast call $EXECUTOR "boostVoter()(address)"
+cast call $EXECUTOR "veBtcVoter()(address)"
+```
+
+Then confirm the user-facing claim directly: with a position approved to the executor,
+simulate `transferFrom` from the executor's address and check that it reverts.
