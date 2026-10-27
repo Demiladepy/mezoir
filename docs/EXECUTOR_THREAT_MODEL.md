@@ -106,6 +106,21 @@ The last two lines are the gate working in both directions: the stranger never g
 past the executor, while the agent does and is then refused by the Voter itself,
 because no position has been approved to this executor yet.
 
+## Exercised in use
+
+Deployed-but-unused is not evidence, so the whole path was run on Matsnet on
+27 Oct 2026 with veMEZO #798:
+
+```
+approve(executor, 798)  by the owner    status 1   getApproved -> 0x0cF19E5A…98Df4
+executor.vote(798, [gauge], [10000])    status 1   block 16399539
+votes(798, gauge)                       390,511,538,134,206
+```
+
+The owner approved the **executor**, never the agent's key, and the agent then voted
+through it. veMEZO #778 reverts `0x669567ea` — `ZeroBalance()`, its voting power has
+decayed to zero — which is a property of that position, not of the executor.
+
 ## Verifying a deployment
 
 ```bash

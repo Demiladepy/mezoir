@@ -168,3 +168,54 @@ def test_status_reports_unconfigured_without_a_key(monkeypatch):
     s = matchbox.status()
     assert s["configured"] is False
     assert "falls back" in s["note"]
+
+
+def test_a_rejected_key_is_not_retried_on_every_call(monkeypatch):
+    """
+    A malformed or revoked key fails identically on every endpoint. Retrying it per
+    gauge selection floods the log and the API for no chance of a different answer.
+    """
+    calls = []
+    monkeypatch.setattr(matchbox, "API_KEY", "mbx_test_broken")
+    monkeypatch.setattr(matchbox, "_auth_failed_at", 0.0)
+
+    def _unauthorised(*a, **k):
+        calls.append(1)
+        return _Response({"error": {"message": "Malformed API key."}}, status=401)
+
+    monkeypatch.setattr(matchbox.requests, "get", _unauthorised)
+    matchbox.incentives()
+    matchbox.incentives()
+    matchbox.current_epoch()
+    assert len(calls) == 1, "one rejection is enough to stop asking"
+
+
+def test_status_distinguishes_a_rejected_key_from_an_unset_one(monkeypatch):
+    monkeypatch.setattr(matchbox, "API_KEY", "mbx_test_broken")
+    monkeypatch.setattr(matchbox, "_auth_failed_at", 0.0)
+    monkeypatch.setattr(
+        matchbox.requests,
+        "get",
+        lambda *a, **k: _Response({"error": {"message": "Malformed API key."}}, status=401),
+    )
+    matchbox.incentives()
+    s = matchbox.status()
+    assert s["configured"] is True
+    assert s["reachable"] is False
+    assert "rejected" in s["note"]
+
+
+def test_selection_still_works_with_a_rejected_key(monkeypatch):
+    """The product must not degrade past 'picks a gauge' because billing lapsed."""
+    monkeypatch.setattr(matchbox, "API_KEY", "mbx_test_broken")
+    monkeypatch.setattr(matchbox, "_auth_failed_at", 0.0)
+    monkeypatch.setattr(
+        matchbox.requests,
+        "get",
+        lambda *a, **k: _Response({"error": {"message": "Malformed API key."}}, status=401),
+    )
+    monkeypatch.setattr(voter, "discover_gauges", lambda **kw: [GAUGE_A, GAUGE_B])
+    monkeypatch.setattr(voter, "gauge_weight", lambda g: 999 if g == GAUGE_A else 1)
+    monkeypatch.setattr(voter, "owns_gauge", lambda g, o: False)
+    out = voter.select_gauge(OWNER, strategy="least_crowded")
+    assert out["gauge"] == GAUGE_B

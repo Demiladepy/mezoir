@@ -33,6 +33,14 @@ TIMEOUT_SECONDS = float(os.getenv("MATCHBOX_TIMEOUT_SECONDS", "8"))
 CACHE_TTL_SECONDS = float(os.getenv("MATCHBOX_CACHE_TTL_SECONDS", "300"))
 
 _cache: dict[str, tuple[float, Any]] = {}
+# When the key was last rejected. Long enough to stop a hot loop, short enough that
+# fixing the key takes effect without a restart.
+_auth_failed_at: float = 0.0
+AUTH_FAILURE_TTL_SECONDS = float(os.getenv("MATCHBOX_AUTH_RETRY_SECONDS", "300"))
+
+
+def auth_recently_failed() -> bool:
+    return bool(_auth_failed_at) and (time.monotonic() - _auth_failed_at) < AUTH_FAILURE_TTL_SECONDS
 
 
 def is_configured() -> bool:
@@ -46,7 +54,7 @@ def network_slug() -> str:
 
 def _get(path: str, params: dict[str, Any] | None = None) -> Optional[dict[str, Any]]:
     """GET one endpoint, or None. Never raises."""
-    if not API_KEY:
+    if not API_KEY or auth_recently_failed():
         return None
     key = f"{path}?{sorted((params or {}).items())}"
     cached = _cache.get(key)
@@ -61,6 +69,19 @@ def _get(path: str, params: dict[str, Any] | None = None) -> Optional[dict[str, 
         )
         if response.status_code == 404:
             _cache[key] = (time.monotonic(), None)
+            return None
+        if response.status_code in (401, 403):
+            # A rejected key is rejected for every endpoint, and retrying it on each
+            # gauge selection just floods the log and the API. Remember it for a while
+            # and fall back to the structural rules meanwhile.
+            global _auth_failed_at
+            _auth_failed_at = time.monotonic()
+            detail = ""
+            try:
+                detail = (response.json().get("error") or {}).get("message", "")
+            except Exception:
+                pass
+            print(f"matchbox rejected the API key ({response.status_code}): {detail}")
             return None
         response.raise_for_status()
         body = response.json()
@@ -153,6 +174,14 @@ def status() -> dict[str, Any]:
             "reachable": False,
             "gauges_priced": 0,
             "note": "MATCHBOX_API_KEY unset; gauge selection falls back to structural rules",
+        }
+    if auth_recently_failed():
+        return {
+            "configured": True,
+            "reachable": False,
+            "gauges_priced": 0,
+            "network": network_slug(),
+            "note": "MATCHBOX_API_KEY was rejected by the API; check it at developer.matchbox.markets",
         }
     priced = apr_by_gauge()
     return {
