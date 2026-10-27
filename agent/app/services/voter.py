@@ -35,7 +35,7 @@ from typing import Any, Optional
 from dotenv import load_dotenv
 from web3 import Web3
 
-from app.services import contracts, network
+from app.services import contracts, matchbox, network
 from app.services.w3_poa import make_http_web3, wait_for_success
 
 load_dotenv()
@@ -136,6 +136,16 @@ class VoterUnavailable(RuntimeError):
 
 class AlreadyVotedThisEpoch(RuntimeError):
     """This position already voted in the current epoch; the Voter allows one."""
+
+
+class VotingWindowClosed(RuntimeError):
+    """
+    The Voter rejects votes right now for a reason the clock already knows.
+
+    Thursday 00:00-01:00 UTC is the distribution window (DistributeWindow()), and the
+    hour before an epoch rolls is whitelist-only (NotWhitelistedNFT()). Both are
+    predictable, so an autonomous run should wait rather than pay gas to find out.
+    """
 
 
 _w3_client: Optional[Web3] = None
@@ -455,6 +465,13 @@ def vote(token_id: int, gauge: str, weight: int = FULL_WEIGHT) -> dict[str, Any]
     if not alive:
         raise NotAGauge(f"gauge {target} has been killed and cannot receive votes")
 
+    # Both windows are a function of the clock, so check before spending anything.
+    from app.services import locks as _locks
+
+    blocked = _locks.voting_blocked_reason(now)
+    if blocked:
+        raise VotingWindowClosed(blocked)
+
     # The Voter allows one vote per position per epoch. Say so plainly instead of
     # letting the simulation fail with a bare custom error.
     if has_voted_this_epoch(token_id, now):
@@ -654,6 +671,7 @@ def gauge_summary(gauge: Optional[str]) -> dict[str, Any]:
 
 # ---- Gauge selection ---------------------------------------------------------
 
+# "best_yield"     — the gauge paying the most this epoch, per Matchbox incentive data
 # "self"           — boost the caller's own veBTC position where it can be identified
 # "least_crowded"  — the live gauge carrying the least weight, so this vote is the
 #                    largest possible share of whatever that gauge pays out
@@ -818,6 +836,32 @@ def select_gauge(
             "strategy": chosen_strategy,
             "considered": len(candidates),
         })
+
+    # Yield beats structure when we can actually see what a gauge pays. Matchbox
+    # publishes per-gauge incentives; without a key this is skipped and the structural
+    # rules below still apply.
+    if chosen_strategy in ("best_yield", "self", "least_crowded"):
+        aprs = matchbox.apr_by_gauge()
+        priced = [(c, aprs[c.lower()]) for c, _ in known if c.lower() in aprs]
+        if priced:
+            pick, apr = max(priced, key=lambda kv: kv[1])
+            prefix = ""
+            if chosen_strategy == "self":
+                prefix = (
+                    "the caller's own boost gauge could not be identified on-chain, so "
+                )
+            return _remember({
+                "gauge": pick,
+                "reason": (
+                    f"{prefix}picked the highest-paying of {len(priced)} priced gauges "
+                    f"({apr:.2f}% APR this epoch, per Matchbox; APRs are indicative "
+                    "because some bribe tokens are unpriced)"
+                ),
+                "strategy": "best_yield",
+                "considered": len(candidates),
+                "apr_percent": apr,
+                "apr_is_indicative": True,
+            })
 
     if chosen_strategy == "most_active":
         pick, weight = max(known, key=lambda kv: kv[1])
