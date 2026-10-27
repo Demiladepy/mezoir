@@ -82,6 +82,30 @@ gauge. Restricting the gauge set would reduce the residual risk further at the c
 needing a redeploy whenever the set changes; it was judged not worth the rigidity
 while gauges are still being created.
 
+## Deployments
+
+| Network | Address | Verified |
+|---|---|---|
+| Matsnet (31611) | `0x0cF19E5Ac62B7A02EE7eAC21d62a017f94b98Df4` | 27 Oct 2026 |
+| Mezo mainnet (31612) | not deployed | — |
+
+Checked against the live Matsnet bytecode (3,947 bytes) on 27 Oct 2026:
+
+```
+agent()        0xf9eeeb6d…8424     boostVoter()  0x21d7bdf5…bfd1
+                                   veBtcVoter()  0x263f1fd5…5f0d
+
+transferFrom / safeTransferFrom / withdraw / merge / execute / setAgent
+                                   all absent (revert)
+
+reset() from a stranger            reverts 0x0d9ab13f  NotAgent()
+reset() from the agent             reverts 0xe433766c  NotApprovedOrOwner()
+```
+
+The last two lines are the gate working in both directions: the stranger never gets
+past the executor, while the agent does and is then refused by the Voter itself,
+because no position has been approved to this executor yet.
+
 ## Verifying a deployment
 
 ```bash
