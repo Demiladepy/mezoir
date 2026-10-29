@@ -121,6 +121,23 @@ The owner approved the **executor**, never the agent's key, and the agent then v
 through it. veMEZO #778 reverts `0x669567ea` — `ZeroBalance()`, its voting power has
 decayed to zero — which is a property of that position, not of the executor.
 
+## Owner is not the agent
+
+The first run used veMEZO #798, which the agent key itself owned, so it proved the
+mechanism but not the separation. Matchbox caught that. Re-run on Matsnet 29 Oct 2026
+with the position held by a wallet the agent does not control:
+
+```
+owner 0xa592C29D…cfF2a        agent 0xF9EeEb6D…78424
+transferFrom(agent -> owner)        status 1   ownerOf(798) = owner
+approve(executor)  signed by OWNER  status 1   getApproved  = executor
+executor.vote(...) signed by AGENT  status 1
+ownerOf(798) afterwards             = owner    votes = 389,020,024,859,826
+```
+
+The agent holds no ownership at any point and the position never moves. That is the
+property the contract exists to provide.
+
 ## Verifying a deployment
 
 ```bash
