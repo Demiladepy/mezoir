@@ -138,6 +138,32 @@ ownerOf(798) afterwards             = owner    votes = 389,020,024,859,826
 The agent holds no ownership at any point and the position never moves. That is the
 property the contract exists to provide.
 
+## Source verification
+
+Verified on Matsnet 3 Nov 2026 — `is_verified: true`, solc v0.8.24, constructor args
+recorded, and the published ABI is exactly the five actions plus three immutable
+getters with no custody surface:
+
+```
+agent · boostVoter · claimBribes · poke · pokeBoost · reset · veBtcVoter · vote
+```
+
+**The explorer hostnames are not the API hostnames.** `explorer.test.mezo.org` serves
+only the frontend and answers every API path with HTML, which is what made this look
+impossible at first. Blockscout's API lives on the `api.` subdomain:
+
+| Network | Verifier URL |
+|---|---|
+| Matsnet | `https://api.explorer.test.mezo.org/api/` |
+| Mainnet | `https://api.explorer.mezo.org/api/` |
+
+```bash
+forge verify-contract <address> src/MezoirExecutor.sol:MezoirExecutor   --chain-id 31611 --verifier blockscout   --verifier-url https://api.explorer.test.mezo.org/api/   --guess-constructor-args --rpc-url https://rpc.test.mezo.org
+```
+
+`--guess-constructor-args` reads them back off the deployment, so they do not have to
+be re-encoded by hand and cannot be mistyped.
+
 ## Verifying a deployment
 
 ```bash
