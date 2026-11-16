@@ -87,7 +87,7 @@ while gauges are still being created.
 | Network | Address | Verified |
 |---|---|---|
 | Matsnet (31611) | `0x0cF19E5Ac62B7A02EE7eAC21d62a017f94b98Df4` | 27 Oct 2026 |
-| Mezo mainnet (31612) | not deployed | — |
+| Mezo mainnet (31612) | `0xA58A24a7Cdc10b60ca683d2f11B99436a0A94B19` | 16 Nov 2026, source verified |
 
 Checked against the live Matsnet bytecode (3,947 bytes) on 27 Oct 2026:
 
